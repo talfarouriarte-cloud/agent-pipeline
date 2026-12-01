@@ -3406,6 +3406,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 
 **Riesgos declarados.** (a) ~~Un parcial que incumpla el mandato y cite la cadena hace pasar el panel por publicado~~: cerrado por construcción (el post-step ignora los comentarios con `audit-parcial`; b-bis lo fija). Persiste solo para un parcial que omita el marcador. Su espejo: un informe final que copie la línea del marcador al reensamblar cuenta como no publicado; falla del lado seguro (re-arm y luego `stalled`, nunca `auditoria-completa` en vacío), el mandato §7 lo prohíbe y (j) lo fija. (b) Con `kind` vacío (sesión que no llegó a clasificarse) se re-arma: lo acota el cap de 1. (c) Una sesión viva que muere por cuota a mitad gasta su único re-arm dentro de la ventana agotada; el segundo fallo cae a `stalled`.
 
+**Enmienda (2026-12-01, AP-160) de «Riesgos declarados (b)».** El cap de 1 acotaba el coste de un re-arm sin sesión, pero no evitaba que lo gastara un run AJENO con la sesión del Auditor viva (asesoramiento#4055 NULO, #4095 sesión duplicada con segundo informe y veredicto, #4293/#4328 invariantes repetidos). Desde AP-160 el post-step no decide (re-arm, `stalled` ni `auditoria-completa`) mientras haya un run ANTERIOR vivo del workflow sobre el panel, y espera hasta 3 min a los POSTERIORES. El caso `kind` vacío sigue re-armando cuando no hay otro run vivo.
+
 **Criterio falsable** (process-reviewer, lotes de noviembre; mensual de diciembre). Vehículo: un único PR mergeado cierra los 5 issues y `self-mensual-queue` arma la posición 7 una vez. Pieza 1: 0 re-arms humanos de paneles que terminen sin informe con sesión viva (exactamente un `audit-rearm-auto` en cada uno); 0 paneles con `auditoria-completa` cuyo único informe sea un parcial; `check-audit-postep.mjs` verde. Pieza 2: 0 corridas de architect-resolve cuyo único acto sea declarar `invariantes-na`. Pieza 3: línea (i) = 0 en todos los paneles del mes. Pieza 4: ningún test con ≥ 2 `flaky-harvest` en 7 días sin correctivo. Pieza 5: 0 segundas rondas de correctivos por un hermano de carrera.
 
 **Fecha.** 2026-11-01.
@@ -4429,5 +4431,32 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 **Términos de AP-099.** (b): una o dos sesiones del Critic por suelto con defecto de forma. Par de calidad: fuga Critic → Creator del mismo lote.
 
 **Criterio falsable (30 días, asesoramiento).** En los sueltos auditados, rondas del Critic por suelto ≤ 1,5 de media (línea base 2,3 en el lote #3560–#3581) y peso del Critic < 45 % del ponderado, sin que suba la fuga (bloqueantes de forma que llegan al Creator: 0); si la fuga sube, se revierte; banco verde.
+
+**Fecha.** 2026-12-01.
+
+## AP-160 — El re-arm automático del Auditor no se dispara con otro run vivo sobre el panel; enmienda AP-127 «Riesgos declarados (b)» (2026-12-01)
+
+**Contexto.** central#467 con #459 fundida. Ruling de la revisión mensual del 2026-12-01, posición 39, corregido tras las rondas 1 y 2 de la crítica (LGTM en la ronda 3). El post-step «Materializar auditoria-completa» de `claude-code.yml` corre en CUALQUIER run sobre un issue `auditoria` sin `auditoria-completa`. Un run ajeno (un comentario que dispara un run de un minuto mientras la sesión del Auditor sigue viva) ve el panel sin informe y re-arma con `audit-rearm-auto`. Coste medido: una sesión NULO (asesoramiento#4055); una sesión duplicada con segundo informe y segundo veredicto (#4095, 131.882 ponderados); invariantes ejecutados dos veces y el único re-arm del panel gastado (#4293: 51 turnos, 128.880; #4328: 62 turnos, 144.188, disparado por un parcial que citaba la mención de arm entre backticks); re-arm con el informe ya publicado por `gh api` pero sin el tracking comment reescrito (#4356, 26.262).
+
+**Decisión.**
+1. **Otros runs vivos sobre el panel.** Antes de decidir, el step lista los runs `in_progress` y `queued` de este workflow (`listWorkflowRunsForRepo` + `r.name === context.workflow`, como `check_flight`), quita el propio (`context.runId`) y aplica en CADA lectura el filtro anti-fantasma del Gate 0: `runsVivos` de `vendored/scripts/en-vuelo.cjs`, extraído de `enVueloDelRepo` sin cambio de comportamiento (edad `MAX_RUN_AGE_H`; `queued` con 0 jobs pasada `QUEUED_GRACE_MIN` ⇒ cascarón, AP-081). Identidad run a run con `itemsEnVuelo([run], …)` (AP-149) contra el número y título del panel; un run no ubicable (`global`) no cuenta. Se parten en anteriores (`id < context.runId`) y posteriores.
+2. **Regla.** (a) Algún anterior vivo ⇒ el step no hace nada (`core.notice`): ese run evalúa al terminar. (b) Solo posteriores ⇒ espera con sondeo cada 20 s, hasta 9 sondeos (3 min); si terminan, (c). Si alguno sigue vivo: con informe publicado sigue el camino «publicado» (veredicto + `auditoria-completa`); sin informe no hace nada. (c) Sin otros runs vivos ⇒ como antes (informe ⇒ `auditoria-completa`; sin informe ⇒ un re-arm por panel; segundo fallo ⇒ `stalled`). Con dos runs en el step a la vez, el posterior se abstiene y termina; el anterior lo espera y evalúa: evalúa exactamente uno.
+3. **Fallo al listar runs** o `en-vuelo.cjs` no cargable (checkout `.cola-central` con `continue-on-error`; respaldo `${WS}/scripts/en-vuelo.cjs`) o sin `runsVivos`/`itemsEnVuelo` (desfase de versión) ⇒ se evalúa el panel por (c), con `core.warning` (fail-open, statu quo).
+4. **Mandato** `epic-auditor.md` §7: nunca la mención de arm (arroba + nombre) en parciales ni en el informe, tampoco citada; la sesión arrancada por `audit-rearm-auto` comprueba antes de publicar si el panel ya tiene informe final y `audit-verdict`, y si los tiene termina sin publicar otro.
+5. **Banco** `scripts/check-audit-postep.mjs`: casos (a)–(n) del ruling sobre el script embebido real, con `setTimeout` doblado (reloj simulado) y el módulo cargado desde un `.cola-central` temporal; más fallo de carga del módulo y módulo sin `runsVivos`. `check-en-vuelo.mjs` y `check-watchdog-gate0.mjs` siguen verdes sin tocarlos.
+
+**Decisiones del Creator declaradas.**
+- *Orden*: la exclusión (con su espera) va ANTES de leer los comentarios, así que la lectura de `HAS_REPORT` es posterior a la espera (mitiga de paso la carrera de #4356 cuando el run del Auditor es el posterior).
+- *Listado*: una página de 100 por estado, como `check_flight`; una lista truncada solo puede omitir un run vivo ⇒ comportamiento de antes.
+- *Identidad*: `itemsEnVuelo` recibe solo el panel (`issues: [{ number, title }]`, sin PRs) y `workflows.creator = context.workflow`; un run sin ítem es `global` y no cuenta.
+- *Lectura caída durante la espera* ⇒ (c), igual que en la primera lectura.
+
+**Qué NO.** No cambia el tope de un re-arm por panel ni `HAS_REPORT` (posición 40). No filtra por «run sin sesión»: la exclusión es por run vivo. En `en-vuelo.cjs` solo se extrae el filtro a `runsVivos` (exportada); ni su comportamiento ni sus bancos cambian. Superficie `workflow_call` sin cambios. Labels nuevas: cero.
+
+**Riesgos declarados.** (a) Un posterior que ya se abstuvo por (a) y cuya cola de steps dura más de 3 min no vuelve a evaluar si el anterior agotó la espera sin informe: en contexto issue la cola posterior al step dura segundos. (b) Simétrico: un anterior que agotó la espera sin informe y sigue en su teardown hace abstenerse al posterior. Ambos dejan un panel sin informe sin re-arm ni `stalled`; los observa la cuarta línea del criterio. (c) Un run vivo no listado (más de 100 por estado) no excluye: comportamiento de antes.
+
+**Términos de AP-099.** (b): sesiones del Auditor duplicadas o NULO. Par de calidad: 0 paneles con dos veredictos.
+
+**Criterio falsable (30 días).** 0 comentarios `audit-rearm-auto` publicados con otro run del workflow vivo sobre el panel; 0 paneles con dos informes finales o dos `audit-verdict`; 0 paneles con informe final y `audit-verdict` sin `auditoria-completa` más de 30 min; 0 paneles sin informe, sin `audit-rearm-auto` y sin `stalled` más de 60 min después de su última sesión; el caso «sesión terminada sin informe» sigue re-armando; banco verde.
 
 **Fecha.** 2026-12-01.

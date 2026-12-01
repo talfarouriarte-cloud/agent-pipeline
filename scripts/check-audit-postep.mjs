@@ -9,9 +9,14 @@
 // «publicado» (veredicto derivado + `auditoria-completa`). Los casos de cadena
 // re-alimentan el comentario que el propio step publicó en la sesión siguiente:
 // fijan que ningún texto del post-step satisface `HAS_REPORT` (crítica ronda 3
-// de #356). Cuelga del piggyback de `check-embedded-js.mjs` por la misma razón
+// de #356). Desde AP-160 (central#467 + #459) fija además la exclusión por run
+// vivo sobre el panel: desempate por antigüedad, espera acotada con reloj
+// simulado (`setTimeout` doblado), filtro anti-fantasma del Gate 0 y fallo de
+// lectura o de carga de `en-vuelo.cjs` ⇒ comportamiento de antes. Cuelga del piggyback de `check-embedded-js.mjs` por la misma razón
 // que sus hermanos: su paso propio de `ci.yml` sería un cambio de workflow.
-import { readFileSync } from 'fs';
+import { readFileSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join, resolve } from 'path';
 import yaml from 'js-yaml';
 import { cargarStep } from './lib/github-script.mjs';
 
@@ -37,11 +42,38 @@ const INFORME_CON_MARCADOR = { body: '<!-- audit-parcial: metricas -->\n' + INFO
 const INFORME_NO_PUBLICADO_ANTIGUO = { body: '**claude-code · post-step de auditoría**: la sesión del Auditor terminó SIN informe publicado (ningún comentario contiene el bloque `## Métricas de proceso`). NO se aplica `auditoria-completa` — el process-review no debe correr contra un panel vacío (clase informe-no-publicado, finplan#1296/#1295). Escalado vía `stalled`.\n\n<!-- informe-no-publicado -->' };
 const REARM = { body: '@claude retoma\n\n<!-- audit-rearm-auto -->' };
 
-async function caso({ comments, kind = 'alive' }) {
-  const calls = { labels: [], comments: [] };
+// Workspaces del step: con el módulo en `.cola-central` (como en el runner), sin
+// módulo, y con un módulo anterior a AP-160 (sin `runsVivos`).
+const EN_VUELO = resolve('vendored/scripts/en-vuelo.cjs');
+const WS = mkdtempSync(join(tmpdir(), 'audit-postep-'));
+mkdirSync(join(WS, '.cola-central/vendored/scripts'), { recursive: true });
+copyFileSync(EN_VUELO, join(WS, '.cola-central/vendored/scripts/en-vuelo.cjs'));
+const WS_SIN = mkdtempSync(join(tmpdir(), 'audit-postep-sin-'));
+const WS_VIEJO = mkdtempSync(join(tmpdir(), 'audit-postep-viejo-'));
+mkdirSync(join(WS_VIEJO, 'scripts'), { recursive: true });
+writeFileSync(join(WS_VIEJO, 'scripts/en-vuelo.cjs'), `module.exports = { itemsEnVuelo: require(${JSON.stringify(EN_VUELO)}).itemsEnVuelo };\n`);
+
+const WF = 'Claude Code';
+const TITULO = 'Auditoría épica #1–#5';
+const PROPIO = 500;
+const hace = min => new Date(Date.now() - min * 60000).toISOString();
+const vivo = (id, extra = {}) => ({ id, name: WF, display_title: TITULO, head_branch: 'main', status: 'in_progress', created_at: hace(5), ...extra });
+
+// `runs`: array fijo o `lectura => array` (lectura 0, 1, … por cada listado del step).
+async function caso({ comments, kind = 'alive', runs = [], runId = PROPIO, jobs = {}, listFail = false, ws = WS }) {
+  const calls = { labels: [], comments: [], sleeps: 0, lecturas: 0, warnings: [] };
+  const estado = () => (typeof runs === 'function' ? runs(calls.lecturas) : runs);
   const github = {
     paginate: async (fn, args) => (await fn(args)).data,
-    rest: { issues: {
+    rest: { actions: {
+      listWorkflowRunsForRepo: async ({ status }) => {
+        if (listFail) throw new Error('500');
+        const rs = estado().filter(r => r.status === status);
+        if (status === 'queued') calls.lecturas++;
+        return { data: { workflow_runs: rs } };
+      },
+      listJobsForWorkflowRun: async ({ run_id }) => ({ data: { total_count: run_id in jobs ? jobs[run_id] : 1 } }),
+    }, issues: {
       listComments: async () => ({ data: comments }),
       listEventsForTimeline: async () => ({ data: [] }),
       get: async () => ({ data: { labels: [] } }),
@@ -49,9 +81,10 @@ async function caso({ comments, kind = 'alive' }) {
       createComment: async a => { calls.comments.push(a.body); },
     } },
   };
-  const context = { repo: { owner: 'o', repo: 'r' }, payload: { issue: { number: 7 } } };
-  const core = { setOutput() {}, setFailed: m => { calls.failed = m; }, notice() {}, warning() {}, info() {} };
-  await run({ github, context, core }, { env: { LLM_EXEC_KIND: kind } });
+  const context = { repo: { owner: 'o', repo: 'r' }, workflow: WF, runId, payload: { issue: { number: 7, title: TITULO } } };
+  const core = { setOutput() {}, setFailed: m => { calls.failed = m; }, notice() {}, warning: m => { calls.warnings.push(m); }, info() {} };
+  const setTimeout = (fn, ms) => { calls.sleeps++; if (ms !== 20000) throw new Error(`espera de ${ms} ms`); fn(); };
+  await run({ github, context, core }, { env: { LLM_EXEC_KIND: kind, GITHUB_WORKSPACE: ws }, globales: { setTimeout } });
   const rearm = calls.comments.find(c => /<!--\s*audit-rearm-auto\s*-->/.test(c));
   return {
     rearm: !!rearm && /^@claude\b/.test(rearm),
@@ -59,6 +92,9 @@ async function caso({ comments, kind = 'alive' }) {
     noPublicado: calls.comments.some(c => /<!--\s*informe-no-publicado\s*-->/.test(c)),
     published: calls.labels.includes('auditoria-completa'),
     comments: calls.comments,
+    labels: calls.labels,
+    sleeps: calls.sleeps,
+    warnings: calls.warnings,
   };
 }
 
@@ -90,6 +126,52 @@ const BANCO = [
     { comments: [TALLA_PRE, INFORME_CON_MARCADOR] }, soloRearm],
 ];
 
+// AP-160 (central#467 + #459): exclusión por run vivo sobre el panel.
+const nada = r => r.comments.length === 0 && r.labels.length === 0;
+const publicado = r => r.published && !r.rearm && !r.stalled;
+const SIEMPRE_9 = r => r.sleeps === 9;
+const BANCO_VIVOS = [
+  ['AP-160 (a) sin informe y un anterior vivo sobre el panel ⇒ 0 comentarios, 0 labels',
+    { comments: [TALLA_PRE], runs: [vivo(400)] }, r => nada(r) && r.sleeps === 0],
+  ['AP-160 (a-bis) sin informe y un anterior `queued` dentro de la gracia ⇒ 0 comentarios, 0 labels',
+    { comments: [TALLA_PRE], runs: [vivo(400, { status: 'queued', created_at: hace(1) })], jobs: { 400: 0 } }, nada],
+  ['AP-160 (b) sin informe y sin otros runs ⇒ re-arm (asesoramiento#4052)',
+    { comments: [TALLA_PRE], runs: [] }, r => soloRearm(r) && r.sleeps === 0],
+  ['AP-160 (c) con informe y un anterior vivo ⇒ 0 labels',
+    { comments: [TALLA_PRE, INFORME], runs: [vivo(400)] }, nada],
+  ['AP-160 (d) con informe y sin otros runs ⇒ auditoria-completa',
+    { comments: [TALLA_PRE, INFORME], runs: [] }, publicado],
+  ['AP-160 (e) el propio run (vivo en la lista) no cuenta ⇒ re-arm sin espera',
+    { comments: [TALLA_PRE], runs: [vivo(PROPIO)] }, r => soloRearm(r) && r.sleeps === 0],
+  ['AP-160 (f) fallo al listar runs ⇒ comportamiento de antes (re-arm) con warning',
+    { comments: [TALLA_PRE], listFail: true }, r => soloRearm(r) && r.warnings.some(w => /AP-160/.test(w))],
+  ['AP-160 (f-bis) en-vuelo.cjs no cargable ⇒ comportamiento de antes (re-arm) con warning',
+    { comments: [TALLA_PRE], runs: [vivo(400)], ws: WS_SIN }, r => soloRearm(r) && r.warnings.some(w => /no cargable/.test(w))],
+  ['AP-160 (f-ter) en-vuelo.cjs sin `runsVivos` (desfase de versión) ⇒ comportamiento de antes con warning',
+    { comments: [TALLA_PRE], runs: [vivo(400)], ws: WS_VIEJO }, r => soloRearm(r) && r.warnings.some(w => /runsVivos/.test(w))],
+  ['AP-160 (f-quater) fallo al listar con informe ⇒ auditoria-completa como antes',
+    { comments: [TALLA_PRE, INFORME], listFail: true }, publicado],
+  ['AP-160 (g) sin informe, un posterior vivo que termina durante la espera ⇒ re-arm',
+    { comments: [TALLA_PRE], runs: l => (l < 1 ? [vivo(600)] : []) }, r => soloRearm(r) && r.sleeps === 1],
+  ['AP-160 (h) sin informe, un posterior que sigue vivo tras la espera ⇒ 0 comentarios, 0 labels',
+    { comments: [TALLA_PRE], runs: [vivo(600)] }, r => nada(r) && SIEMPRE_9(r)],
+  ['AP-160 (i) con informe, un posterior que sigue vivo tras la espera ⇒ auditoria-completa',
+    { comments: [TALLA_PRE, INFORME], runs: [vivo(600)] }, r => publicado(r) && SIEMPRE_9(r)],
+  ['AP-160 (k) un run vivo de OTRO issue ⇒ no cuenta',
+    { comments: [TALLA_PRE], runs: [vivo(400, { display_title: 'Otro issue' })] }, r => soloRearm(r) && r.sleeps === 0],
+  ['AP-160 (k-bis) un run no ubicable (`global`) ⇒ no cuenta',
+    { comments: [TALLA_PRE], runs: [vivo(400, { display_title: WF })] }, r => soloRearm(r) && r.sleeps === 0],
+  ['AP-160 (k-ter) un run de otro workflow con el título del panel ⇒ no cuenta',
+    { comments: [TALLA_PRE], runs: [vivo(400, { name: 'CI' })] }, r => soloRearm(r) && r.sleeps === 0],
+  ['AP-160 (l) un anterior fantasma (más viejo que MAX_RUN_AGE_H) ⇒ no cuenta: re-arm',
+    { comments: [TALLA_PRE], runs: [vivo(400, { status: 'queued', created_at: hace(7 * 60) })] }, r => soloRearm(r) && r.sleeps === 0],
+  ['AP-160 (m) un posterior cascarón (`queued`, 0 jobs, pasada la gracia) ⇒ no cuenta: re-arm sin agotar la espera',
+    { comments: [TALLA_PRE], runs: [vivo(600, { status: 'queued', created_at: hace(10) })], jobs: { 600: 0 } }, r => soloRearm(r) && r.sleeps === 0],
+  ['AP-160 (n) un posterior `queued` dentro de la gracia ⇒ cuenta (sin informe: espera y no actúa)',
+    { comments: [TALLA_PRE], runs: [vivo(600, { status: 'queued', created_at: hace(1) })], jobs: { 600: 0 } }, r => nada(r) && SIEMPRE_9(r)],
+];
+BANCO.push(...BANCO_VIVOS);
+
 const rojos = [];
 for (const [nombre, input, ok] of BANCO) {
   let r;
@@ -116,5 +198,26 @@ try {
   if (fuga.length) rojos.push(`(i) un comentario del post-step contiene la cadena de HAS_REPORT: ${JSON.stringify(fuga)}`);
 } catch (e) { rojos.push(`cadena: excepción ${e.message}`); }
 
+// AP-160 (j): dos runs en el post-step a la vez sobre el mismo estado ⇒ exactamente uno actúa.
+try {
+  const actua = r => r.comments.length > 0 || r.labels.length > 0;
+  // Con informe y el estado congelado (los dos siguen vivos durante todo el step).
+  const dos = [vivo(PROPIO), vivo(600)];
+  const comoAnterior = await caso({ comments: [TALLA_PRE, INFORME], runs: dos, runId: PROPIO });
+  const comoPosterior = await caso({ comments: [TALLA_PRE, INFORME], runs: dos, runId: 600 });
+  if ([comoAnterior, comoPosterior].filter(actua).length !== 1 || !comoAnterior.published) {
+    rojos.push(`AP-160 (j) con informe: debía actuar solo el anterior: anterior=${JSON.stringify(comoAnterior)} posterior=${JSON.stringify(comoPosterior)}`);
+  }
+  // Sin informe: el posterior se abstiene y termina; el anterior lo espera y re-arma.
+  const vivos = new Set([PROPIO, 600]);
+  const estado = () => [...vivos].map(id => vivo(id));
+  const post = await caso({ comments: [TALLA_PRE], runs: estado, runId: 600 });
+  vivos.delete(600);
+  const ant = await caso({ comments: [TALLA_PRE], runs: estado, runId: PROPIO });
+  if (actua(post) || !soloRearm(ant)) {
+    rojos.push(`AP-160 (j) sin informe: debía re-armar solo el anterior: posterior=${JSON.stringify(post)} anterior=${JSON.stringify(ant)}`);
+  }
+} catch (e) { rojos.push(`AP-160 (j): excepción ${e.message}`); }
+
 if (rojos.length) { console.error('CHECK-AUDIT-POSTEP ROJO:'); rojos.forEach(e => console.error('  - ' + e)); process.exit(1); }
-console.log(`check-audit-postep verde: ${BANCO.length} casos + 4 de cadena del post-step de auditoría (AP-127).`);
+console.log(`check-audit-postep verde: ${BANCO.length} casos + 4 de cadena + 2 de concurrencia del post-step de auditoría (AP-127, AP-160).`);

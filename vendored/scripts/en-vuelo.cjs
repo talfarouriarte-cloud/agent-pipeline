@@ -76,6 +76,25 @@ function itemsEnVuelo(runs, { prs = [], issues = [], workflows = {} } = {}) {
   return { items, global: false, motivo: null, creatorVivo };
 }
 
+// Filtro anti-fantasma del Gate 0 (AP-081), extraído para reutilizarlo (AP-160,
+// post-step de auditoría de `claude-code.yml`): fuera los runs con más de
+// `MAX_RUN_AGE_H` y, entre los `queued`, los que pasada `QUEUED_GRACE_MIN` tienen
+// 0 jobs (cascarones). `status` fuerza el estado de todos los `runs` (el listado
+// por estado); sin él, se usa `r.status`. Jobs ilegibles ⇒ cuenta como vivo.
+async function runsVivos({ github, O, runs = [], status = null, ahoraMs = Date.now() }) {
+  const ageMin = iso => (ahoraMs - new Date(iso).getTime()) / 60000;
+  const vivos = [];
+  for (const r of runs || []) {
+    if (!r || !(ageMin(r.created_at) < MAX_RUN_AGE_H * 60)) continue;
+    if ((status || r.status) !== 'queued' || ageMin(r.created_at) < QUEUED_GRACE_MIN) { vivos.push(r); continue; }
+    let jobs = 1;   // ilegible ⇒ cuenta como vivo
+    try { jobs = Number((await github.rest.actions.listJobsForWorkflowRun({ ...O, run_id: r.id, per_page: 1 })).data.total_count) || 0; }
+    catch (e) { jobs = 1; }
+    if (jobs > 0) vivos.push(r);
+  }
+  return vivos;
+}
+
 // Lee runs vivos e issues y calcula el conjunto. `pipeline`: nombres de workflow
 // del pipeline; `prs`: los PRs abiertos que ya leyó el scan. Nunca lanza.
 async function enVueloDelRepo({ github, O, pipeline = [], workflows = {}, prs = [], ahoraMs = Date.now(), warn = () => {} }) {
@@ -94,14 +113,7 @@ async function enVueloDelRepo({ github, O, pipeline = [], workflows = {}, prs = 
       }
       if (!completa) return fallo(`más de ${MAX_PAGINAS * POR_PAGINA} runs \`${status}\` en ${MAX_RUN_AGE_H} h (lista posiblemente truncada)`);
     } catch (e) { return fallo(`runs \`${status}\` ilegibles (${e.message})`); }
-    if (status === 'in_progress') { vivos.push(...candidatos); continue; }
-    for (const r of candidatos) {
-      if (ageMin(r.created_at) < QUEUED_GRACE_MIN) { vivos.push(r); continue; }
-      let jobs = 1;   // ilegible ⇒ cuenta como vivo
-      try { jobs = Number((await github.rest.actions.listJobsForWorkflowRun({ ...O, run_id: r.id, per_page: 1 })).data.total_count) || 0; }
-      catch (e) { jobs = 1; }
-      if (jobs > 0) vivos.push(r);
-    }
+    vivos.push(...await runsVivos({ github, O, runs: candidatos, status, ahoraMs }));
   }
   if (!vivos.length) return { items: new Set(), global: false, motivo: null, creatorVivo: false };
   let issues;
@@ -132,4 +144,4 @@ async function enVueloDelRepo({ github, O, pipeline = [], workflows = {}, prs = 
   return r;
 }
 
-module.exports = { itemsEnVuelo, enVueloDelRepo, issueDeRama, MAX_RUN_AGE_H, QUEUED_GRACE_MIN };
+module.exports = { itemsEnVuelo, enVueloDelRepo, runsVivos, issueDeRama, MAX_RUN_AGE_H, QUEUED_GRACE_MIN };
