@@ -221,10 +221,40 @@ const cedeAlCritic = (labels) => CRITICA_EN_CURSO.some((n) => (labels || []).inc
 // re-emitido tras la crítica (hallazgo G/D de la ronda 3).
 const cuentaComoRearm = (body) => String(body || '').includes('<!-- watchdog-rearm -->') && !REEMITIDO_RE.test(String(body || ''));
 
+// Lint del body antes de la sesión (AP-159, central#431). El step «Lint del
+// body» de `critic.yml` bloquea SIN sesión solo si el último comentario de
+// crítica del issue no es ya un rojo del lint: el lint nunca bloquea dos veces
+// seguidas (AP-117, la cadena no se para por él). «Comentario de crítica» = el
+// último, de confianza, con el marcador del lint o el de ronda en línea propia
+// y fuera de código; una mención en prosa no cuenta.
+const LINT_RE = /^[ \t]*<!--\s*critica-lint:\s*(rojo)\s*-->[ \t]*$/m;
+const RONDA_LINEA_RE = /^[ \t]*<!--\s*critica:\s*ronda=\d\b[^>]*-->[ \t]*$/m;
+function ultimaCriticaEsLintRojo(comentarios) {
+  let ultimo = null;
+  for (const c of comentarios || []) {
+    if (!confianza(c)) continue;
+    const t = critDespojar(c.body);
+    if (LINT_RE.test(t)) ultimo = 'lint';
+    else if (RONDA_LINEA_RE.test(t)) ultimo = 'ronda';
+  }
+  return ultimo === 'lint';
+}
+// Comentario del lint rojo (sin sesión). Las líneas del body que cita van
+// desactivadas como las de `hallazgosAbiertos` (sin comentarios HTML ni mención de arm).
+function textoLint({ rojos = [], avisos = [] }, runUrl = '') {
+  const l = ['**Crítica · lint del body (sin sesión)**', '',
+    `El lint determinista del body (\`scripts/issue-body-lint.mjs\`, AP-159) encontró defectos de forma${runUrl ? ` ([run](${runUrl}))` : ''}. No hubo sesión del Critic y no se consume ronda (AP-119). Corrige el body y vuelve a pedir la crítica: si el lint sigue en rojo, la sesión corre igual con estos rojos como contexto.`, '',
+    'Rojos:', ...rojos.map((r) => `- ${neutralizarHallazgo(r)}`)];
+  if (avisos.length) l.push('', 'Avisos (no bloquean):', ...avisos.map((a) => `- ${neutralizarHallazgo(a)}`));
+  l.push('', '<!-- critica-lint: rojo -->');
+  return l.join('\n');
+}
+
 module.exports = {
   CRITICA_TRUSTED, CRITICA_REARM, CRITICA_EN_CURSO, CRITICA_PING_RE, HOLDS,
   VEREDICTO_RE, CUBRE_RE, RETENIDO_RE, REEMITIDO_RE,
   critDespojar, esArm, origenArm, esCorrectivoAuditor, exencionGate,
   leerVeredicto, planLabels, armRetenido, hallazgosAbiertos, neutralizarHallazgo, textoReemision,
   cadenaDesdeBody, cedeAlCritic, cuentaComoRearm,
+  LINT_RE, ultimaCriticaEsLintRojo, textoLint,
 };
