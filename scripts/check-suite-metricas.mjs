@@ -293,7 +293,7 @@ if (wf) {
   const crSes = crPasos.find(s => s && s.id === 'critic');
   igual(ses.uses, crSes.uses, '(costura) mismo pin de claude-code-action que critic.yml');
   const args = String((ses.with || {}).claude_args || '');
-  afirma(args.includes('--allowedTools "Read,Glob,Grep,Bash(git log:*),Bash(git grep:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh issue comment:*),Bash(gh issue close:*),Bash(gh api:*)"'), '(costura) --allowedTools cerrado del ruling');
+  afirma(args.includes('--allowedTools "Read,Glob,Grep,Write,Bash(git log:*),Bash(git grep:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh issue comment:*),Bash(gh issue close:*),Bash(gh api:*)"'), '(costura) --allowedTools cerrado del ruling');
   afirma(args.includes('--model ${{ vars.PIPELINE_STEWARD_MODEL || inputs.steward_model }}') && args.includes('--fallback-model ${{ inputs.steward_fallback_model }}'), '(costura) modelo con override y fallback');
   afirma(args.includes('--max-turns ${{ steps.presupuesto.outputs.turnos }}'), '(costura) --max-turns del paso Presupuesto');
   afirma((ses.env || {}).ANTHROPIC_API_KEY === '' && /docs\/agents\/suite-steward\.md/.test(String(ses.with && ses.with.prompt)), '(costura) blindaje OAuth y mandato en el prompt');
