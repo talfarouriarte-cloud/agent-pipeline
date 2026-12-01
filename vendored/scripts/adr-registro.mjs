@@ -56,6 +56,7 @@ export function normalizeConfig(raw = {}) {
   const dups = raw.duplicadosHeredados ?? [];
   if (!Array.isArray(dups) || !dups.every(n => Number.isInteger(n) && n > 0))
     throw new Error(`adr-lint.config.json: duplicadosHeredados ${JSON.stringify(dups)} no es una lista de números de ADR`);
+  if (raw.ley !== undefined) { const e = leyError(raw.ley, layout); if (e) throw new Error(e); }
   return {
     layout, dir,
     // Números de ADR repetidos heredados y declarados (central#331, AP-109): la
@@ -72,8 +73,72 @@ export function normalizeConfig(raw = {}) {
     // El formato normalizado va siempre primero: el directorio se lee igual
     // aunque el consumidor declare patrones propios para sus volúmenes.
     rectRes: compile([NORM_RECT_SRC, ...(raw.rectHeader ?? DEFAULT_RECT_HEADER)], 'k', 'rectHeader'),
+    // Ley por temas (central#469, AP-151): null sin la clave (salida de siempre).
+    ley: raw.ley === undefined ? null : { dir: raw.ley.dir, desde: raw.ley.desde, temasNivel2: raw.ley.temasNivel2 ?? [], guardCheck: raw.ley.guardCheck ?? 'registro' },
   };
 }
+
+// Clave `ley` (central#469, AP-151): `{ dir, desde, temasNivel2?, guardCheck? }`,
+// solo con layout "dir". Devuelve el mensaje de error o null. adr-lint repite
+// el predicado en su nivel superior, para cualquier layout (la ruta de
+// volúmenes no carga este módulo; mismo patrón que duplicadosHeredados), así
+// que en adr-lint su copia tapa a esta: aquí solo corre para adr-index,
+// adr-migrate, adr-equiv y adr-append-merge. Mismo texto en los dos sitios;
+// el banco lo compara con adr-index (check-adr-lint, ley·(w)).
+export function leyError(ley, layout) {
+  const m = s => `adr-lint.config.json: ley${s}`;
+  if (ley === null || typeof ley !== 'object' || Array.isArray(ley)) return m(` ${JSON.stringify(ley)} no es un objeto { dir, desde, temasNivel2?, guardCheck? }`);
+  if (typeof ley.dir !== 'string' || !ley.dir.trim()) return m(`.dir ${JSON.stringify(ley.dir)} no es una ruta (cadena)`);
+  if (!Number.isInteger(ley.desde) || ley.desde <= 0) return m(`.desde ${JSON.stringify(ley.desde)} no es un número de ADR (entero > 0)`);
+  if (ley.temasNivel2 !== undefined && (!Array.isArray(ley.temasNivel2) || !ley.temasNivel2.every(p => typeof p === 'string' && p)))
+    return m(`.temasNivel2 ${JSON.stringify(ley.temasNivel2)} no es una lista de patrones de tema`);
+  if (ley.guardCheck !== undefined && typeof ley.guardCheck !== 'string') return m(`.guardCheck ${JSON.stringify(ley.guardCheck)} no es una cadena`);
+  if (layout !== 'dir') return `adr-lint.config.json: la ley exige layout dir (la config declara «${layout}»)`;
+  return null;
+}
+
+// Piezas de la ley que lee adr-lint (L1, L2, L4), sobre bloques del parser.
+// Nivel declarado: `{ valor }`, `{ mal }` (valor que no es 0, 1 ni 2) o null.
+// En el bloque de ADR cuenta solo entre la cabecera y el primer subencabezado
+// (L1); en el de rectificación, en todo su bloque (la línea propia es opcional).
+const NIVEL_LEY = /^\*\*Nivel de ley:\*\*\s*(.*?)\s*$/;
+const SUBENC = /^#{1,6}\s/;
+export function nivelLey(b) {
+  for (const { t } of b.body) {
+    if (b.tipo === 'adr' && SUBENC.test(t)) break;
+    const m = t.match(NIVEL_LEY);
+    if (m) return /^[012]$/.test(m[1]) ? { valor: +m[1] } : { mal: m[1] };
+  }
+  return null;
+}
+// Apartado «Qué retira, sustituye o modifica» (`##` en la ADR, `####` en la
+// rectificación; se acepta cualquier nivel 2–6): null sin apartado; `{ filas }`
+// con tabla (cabecera + separador; filas = líneas de datos seguidas);
+// `{ filas: null }` con apartado y sin tabla antes del siguiente subencabezado.
+const TABLA_LEY = /^#{2,6}\s+Qué retira, sustituye o modifica\s*$/;
+const SEP_TABLA = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+export function tablaLey(b) {
+  const ls = b.body.map(x => x.t);
+  const i = ls.findIndex(t => TABLA_LEY.test(t));
+  if (i < 0) return null;
+  for (let j = i + 1; j < ls.length && !SUBENC.test(ls[j]); j++) {
+    const sep = ls[j + 1] ?? '';
+    if (!ls[j].includes('|') || !sep.includes('|') || !SEP_TABLA.test(sep)) continue;
+    let k = j + 2;
+    while (k < ls.length && ls[k].trim() && ls[k].includes('|')) k++;
+    return { filas: k - j - 2 };
+  }
+  return { filas: null };
+}
+// Viñetas de un tema (líneas que empiezan por `- ` o `* `, con sangría), sin
+// los paréntesis que contienen `ADR-` ni los identificadores `ADR-NNN(·R·k)?`:
+// cambiar solo la cita no cambia la regla. Multiconjunto ordenado (L4, nivel 1).
+export const vinetasLey = text => splitLines(text).filter(t => /^\s*[-*] /.test(t))
+  .map(t => t.replace(/^\s*[-*] /, '').replace(/\([^()]*ADR-[^()]*\)/g, '').replace(/ADR-\d+(?:\s*·\s*R\s*·\s*\d+)?/g, '').replace(/\s+/g, ' ').trim())
+  .sort();
+// Patrón de `temasNivel2` (nombre de tema sin `.md`; `*` es el único comodín).
+export const casaTema = (patron, tema) =>
+  new RegExp('^' + patron.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(tema);
 
 export function loadConfig(path = 'adr-lint.config.json') {
   let raw = {};

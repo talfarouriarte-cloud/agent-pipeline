@@ -4135,3 +4135,33 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 - Banco verde.
 
 **Fecha.** 2026-12-01.
+
+## AP-151 — Lint de ley (clave `ley` de `adr-lint.config.json`): nivel en la cabecera, tabla de relaciones, ley tocada con cada ADR y suelo de nivel (2026-12-01)
+
+**Contexto.** central#469 (origen asesoramiento ADR-373 D31: la ley por temas `docs/decisions/ley/` es normativa, ADR > ley > código; decisión del propietario del 2026-11-30: un ADR nuevo entra en la rama base junto con la ley que lo recoge, con revisión en tres niveles). Ruling mensual 2026-12-01, fuera de ciclo, posición 29, corregido tras las críticas de ronda 1 y 2; ronda 3 en LGTM. Hasta hoy era régimen manual (regla 10 de `docs/agents/architect.md` de finplan). En asesoramiento el lint lo corre `adr-guard.yaml` (workflow local, congelado) sin argumentos, en push y en PR, con una lista fija de scripts descargados en `CENTRAL_SHA`: el ref del diff se resuelve dentro del lint, por entorno, y toda la lógica vive en `adr-lint.mjs` y `adr-registro.mjs`.
+
+**Decisión.**
+1. **Clave opcional** `ley: { dir, desde, temasNivel2?, guardCheck? }`. `dir` cadena y `desde` entero > 0, obligatorios; `temasNivel2` lista de patrones de tema sin `.md` (`*` único comodín); `guardCheck` cadena (por defecto `registro`; la consume la posición 31, aquí solo se valida su tipo). Validada en `normalizeConfig` (`leyError`) **y** en el nivel superior de `adr-lint.mjs`, para cualquier layout (mismo predicado y texto, patrón de `duplicadosHeredados`): en `adr-lint` la copia local tapa a `leyError`, que corre para `adr-index`, `adr-migrate`, `adr-equiv` y `adr-append-merge`; el banco compara el texto de `adr-index` con el de `adr-lint` para cada clave mal formada. Mal formada, o con `layout` distinto de `"dir"` ⇒ exit 2. `--ley-vs` sin la clave ⇒ exit 2. **Sin la clave, la salida es byte-idéntica.**
+2. **Estáticas** (árbol, ADR-NNN.md con NNN ≥ `desde`): (L1) `**Nivel de ley:** 0|1|2` entre la cabecera de la ADR y su primer subencabezado; (L2) apartado `## Qué retira, sustituye o modifica` con tabla markdown (cabecera + separador; cero filas vale). Una rectificación puede llevar línea propia (en su bloque) y tabla propia (`#### Qué retira…`); sin línea hereda el nivel de la ADR, sin tabla cuenta como vacía. Línea propia con valor ≠ 0/1/2, o apartado sin tabla ⇒ rojo.
+3. **Ref base** (`--ley-vs <ref>` ⇒ ilegible exit 2; `pull_request` + `GITHUB_BASE_REF` ⇒ `merge-base origin/<base> HEAD`, ilegible exit 2; `push` ⇒ `before` de `GITHUB_EVENT_PATH`, `0000…` o fuera del clon ⇒ sin ref; si no, sin ref con la línea `ADR-LEY sin ref base: solo reglas estáticas`). Diff = `git diff <ref>..HEAD` (commits, nunca el working tree; los ficheros se leen con `git show HEAD:`).
+4. **Unidad** = bloque nuevo con NNN ≥ `desde`: la ADR si su fichero es nuevo en el diff, y cada `·R·k` que no estaba en el fichero de `<ref>`. (L3) unidades y el diff no toca `<dir>/temas/` ni `<dir>/derogaciones.md` ⇒ rojo `<id> entra sin la ley que lo recoge`, una por unidad. (L4) calculado = 2 por `tabla con filas` (de la unidad), `dos temas` o `tema <nombre>` (`temasNivel2`); 1 por `viñeta cambiada en <tema>.md` (viñeta añadida, quitada o con texto distinto una vez quitados los paréntesis con `ADR-` y los identificadores `ADR-NNN(·R·k)?`); 0 si no. Declarado < calculado ⇒ rojo `<id> declara nivel D; corresponde N (<motivo>)`. (L5) por unidad, también en verde, en stdout: `ADR-LEY <id> nivel=<max(D,C)> declarado=<D> calculado=<C>` — contrato de las posiciones 31 y 32.
+5. **Banco** en `scripts/check-adr-lint.mjs` (sexta parte): (a)–(x) del ruling sobre repos git temporales, más (c′) nivel 3, (g′) tema sin `temasNivel2`, (h′) viñeta añadida, (i″) cambio sin commitear, `dir` con tipo erróneo en (w), (w) en volúmenes y `--ley-vs` sin clave. Todo el banco corre con el entorno fijado (sin `GITHUB_*` salvo los que pone cada caso).
+
+**Decisiones del Creator declaradas.**
+- *Orden del motivo de L4* cuando hay varias causas: `tabla con filas` > `dos temas` > `tema <nombre>` > `viñeta cambiada en <tema>.md`; sale la primera que da el máximo. El mensaje de L4 no es contrato; L5 sí.
+- *Unidad sin nivel declarado* (ya roja por L1): L5 sale con `declarado=?` y `nivel=` el calculado; no hay rojo de L4 adicional.
+- *Viñetas*: se admite sangría (las anidadas también son regla); el reordenamiento sin cambio de texto no cuenta. El tema que da el motivo es el primero en orden de ruta.
+- *Apartado de la tabla*: se acepta en cualquier nivel `##`–`######` (la ADR lo pone en `##`, la rectificación en `####`); la tabla puede ir tras un párrafo introductorio, antes del siguiente subencabezado.
+- *`push` con `GITHUB_EVENT_PATH` ilegible* ⇒ sin ref (como `0000…`).
+
+**Qué NO.** No toca workflows. No crea módulos en `vendored/scripts/`. No sube `CENTRAL_SHA` ni añade la clave en asesoramiento (Architect del central por PR, propietario en el workflow). No valida lo semántico de la ley (posición 31). No exige nada a ADRs < `desde` ni a sus rectificaciones. `--ids-vs` y `--append-only-vs` no corren la ley. Sin `pipeline-map` (no existe en el central, AP-149 § 5).
+
+**Términos de AP-099.** (a) Los correctivos de fidelidad ADR↔código (auditoría de noviembre de asesoramiento, ADR-373) son trabajo perdido por punto; el lint es la puerta determinista del régimen. Coste en (b): despreciable (sin sesión LLM).
+
+**Criterio falsable (14 días desde la activación en asesoramiento).**
+- Todo ADR o rectificación ≥ 374 mergeado lleva nivel y tabla, y entra con cambio en `ley/temas` o `derogaciones.md` (0 excepciones por `git log`).
+- 0 rojos por la clave `ley` sobre ADRs < 374.
+- wmcb sin cambio de salida.
+- Banco verde.
+
+**Fecha.** 2026-12-01.
