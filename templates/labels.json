@@ -187,22 +187,22 @@
   {
     "name": "ley:n1",
     "color": "bfd4f2",
-    "description": "AP-152: PR de ADR con ley de nivel 1; una pasada del revisor de ley (Architect)"
+    "description": "AP-152/153: PR de ADR con ley de nivel 1; la redacta el redactor de ley y una pasada del revisor"
   },
   {
     "name": "ley:n2",
     "color": "5319e7",
-    "description": "AP-152: PR de ADR con ley de nivel 2; hasta 3 rondas del revisor de ley (Architect)"
+    "description": "AP-152/153: PR de ADR con ley de nivel 2; la redacta el redactor de ley; hasta 3 rondas del revisor"
   },
   {
     "name": "ley-revision:pendiente",
     "color": "fbca04",
-    "description": "AP-152: convoca al revisor de ley (la pone el Architect; la retira el post-step)"
+    "description": "AP-152/153: convoca al revisor de ley (la pone el post-step del redactor; la retira el revisor)"
   },
   {
     "name": "ley-revision:hallazgos",
     "color": "d93f0b",
-    "description": "AP-152: el revisor de ley tiene hallazgos; corrige el Architect"
+    "description": "AP-152/153: hallazgos del revisor de ley; arma al redactor en corrección (o corrige el Architect)"
   },
   {
     "name": "ley-revision:lgtm",

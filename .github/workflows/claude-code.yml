@@ -1197,6 +1197,74 @@ jobs:
             grep -qxF '.cola-central/' .git/info/exclude 2>/dev/null || echo '.cola-central/' >> .git/info/exclude
           fi
 
+      # AP-153 (central#473, ruling mensual 2026-12-01 posición 32): enrutado del
+      # redactor de ley POR LABEL, no por marcador. En un PR con `ley:n1|n2` y la
+      # clave `ley` en la base, todo arm que hoy arrancaría al Creator (mención,
+      # `ping-creator`, re-arm de `entrega_enmiendas` o de architect-resolve)
+      # arranca el redactor (`ley-redactor.md`) en el MISMO step `Run Claude
+      # Code`, con el prompt conmutado (modo agent de la action): `check_flight`
+      # lo sigue viendo como sesión viva y difiere igual. Nunca corre el
+      # Creator en esos PRs. Sin `check_critica` ni `ley-gate` (contexto PR) y
+      # con los holds (`pause-agents` arriba; `human-needed` y `pausa-cola`
+      # aquí). Modo deducido del PR (`hallazgos` posterior al último terminal ⇒
+      # `correccion`). Con `ley-redaccion-manual` no corre nada. Sin `ley:n1|n2`
+      # en el payload sale `creator` sin llamar a la API (wmcb y el central no
+      # cambian). Lógica en `ley-redactor.cjs` (banco `check-ley-redactor.mjs`).
+      - name: Ruta del redactor de ley (contexto PR, AP-153)
+        id: ley_ruta
+        if: |
+          steps.check_pause.outputs.paused != 'true'
+          && steps.check_iterations.outputs.cap_reached != 'true'
+          && steps.check_flight.outputs.blocked != 'true'
+          && (
+            (github.event_name == 'issue_comment' && github.event.issue.pull_request)
+            || github.event_name == 'pull_request_review'
+            || github.event_name == 'pull_request_review_comment'
+          )
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pl = context.payload;
+            const n = (pl.pull_request && pl.pull_request.number) || (pl.issue && pl.issue.number);
+            const lev = ((pl.pull_request && pl.pull_request.labels) || (pl.issue && pl.issue.labels) || []).map(l => l.name);
+            // `ley=true` ⇔ ruta redactor o nada: apaga los post-steps del loop
+            // Creator↔Reviewer (Auto-label, escalada, re-review, launch-next).
+            const ruta = (r) => { core.setOutput('ruta', r); core.setOutput('ley', r === 'creator' ? 'false' : 'true'); };
+            ruta('creator');
+            if (!lev.includes('ley:n1') && !lev.includes('ley:n2')) return;
+            core.setOutput('desde', new Date().toISOString());
+            const WS = process.env.GITHUB_WORKSPACE || process.cwd();
+            let LRD = null, LR = null, COLA = null;
+            try {
+              LRD = require(`${WS}/.cola-central/vendored/scripts/ley-redactor.cjs`);
+              LR = require(`${WS}/.cola-central/vendored/scripts/ley-revision.cjs`);
+            } catch (e) {
+              core.warning(`ley-redactor.cjs no disponible (${e.message}): PR #${n} con ley:n1|n2 — ni Creator ni redactor; repite el ping.`);
+              ruta('nada');
+              return;
+            }
+            try { COLA = require(`${WS}/.cola-central/vendored/scripts/cola-prioridad.cjs`); } catch (e) { /* sin pausa-cola: fail-open */ }
+            try {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+              let cfgLey;
+              try { cfgLey = await LR.cargarCfgLey({ github, owner, repo, ref: pr.base.ref }); }
+              catch (e) { core.warning(`config de ley de ${pr.base.ref} ilegible (${e.message}).`); cfgLey = undefined; }
+              const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: n, per_page: 100 });
+              const pausa = COLA && COLA.leerPausa ? await COLA.leerPausa({ github, owner, repo, warn: (m) => core.warning(m) }) : null;
+              const d = LRD.decidirRuta({ labels: pr.labels, cfgLey, comments, pausaCola: !!(pausa && pausa.pausado) });
+              core.notice(`ley_ruta #${n}: ${d.ruta}${d.modo ? ` (modo ${d.modo})` : ''} — ${d.motivo}`);
+              if (d.comentario) await github.rest.issues.createComment({ owner, repo, issue_number: n, body: d.comentario });
+              ruta(d.ruta);
+              if (d.ruta !== 'redactor') return;
+              core.setOutput('modo', d.modo);
+              core.setOutput('prompt', LRD.promptRedactor({ repo: `${owner}/${repo}`, pr: n, headRef: pr.head.ref, headSha: pr.head.sha,
+                baseRef: pr.base.ref, leyDir: cfgLey.dir, modo: d.modo, nivel: d.nivel }));
+            } catch (e) {
+              core.warning(`ley_ruta #${n}: ${e.message} — ni Creator ni redactor (PR con ley:n1|n2); repite el ping.`);
+              ruta('nada');
+            }
+
       # ───────────────────────────────────────────────────────────────────
       # Sync FORZADO a la rama base ACTUAL antes de que la acción ramifique.
       # Causa raíz (PR #866 salió 12 commits por detrás → conflicto): en eventos
@@ -1948,6 +2016,7 @@ jobs:
           && steps.check_panel.outputs.blocked != 'true'
           && steps.check_serial.outputs.blocked != 'true'
           && steps.check_flight.outputs.blocked != 'true'
+          && steps.ley_ruta.outputs.ruta != 'nada'
         # AP-147: la action instala Bun con `setup-bun` desde GitHub Releases
         # (sin caché); un 504 de Releases tumba todas las sesiones con
         # `bun: command not found` (2026-11-08, central#438). Aquí llega desde
@@ -1980,6 +2049,7 @@ jobs:
           && steps.check_panel.outputs.blocked != 'true'
           && steps.check_serial.outputs.blocked != 'true'
           && steps.check_flight.outputs.blocked != 'true'
+          && steps.ley_ruta.outputs.ruta != 'nada'
         # Blindaje de auth: forzamos OAuth Max como única vía de auth para el
         # Creator. Razón: la action `anthropics/claude-code-action@v1` usa
         # internamente la SDK estándar de Anthropic, que lee
@@ -2029,6 +2099,11 @@ jobs:
         with:
           path_to_bun_executable: ${{ steps.bun-npm.outputs.path }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # AP-153: en un PR `ley:n1|n2` con la clave `ley`, el prompt del redactor
+          # de ley (modo agent); vacío = modo tag del Creator, como siempre. Mismo
+          # step (nombre e id) a propósito: `check_flight` reconoce la sesión viva
+          # por `Run Claude Code`, y `entrega_enmiendas` corre tras `steps.creator`.
+          prompt: ${{ steps.ley_ruta.outputs.ruta == 'redactor' && steps.ley_ruta.outputs.prompt || '' }}
           # Modelo: input `creator_model`, default en workflow_call —
           # claude-opus-5-5 desde 2026-09-25 (AP-087; antes opus-5 27-07 y
           # revert a 4.8 por AP-080). El modelo se gobierna
@@ -2783,6 +2858,59 @@ jobs:
               body: '**claude-code · open-review-failsafe**: el evento que auto-dispara al Reviewer al volverse revisable el PR (`ready_for_review` del cierre draft-first, AP-094; `opened` si nació no-draft) no produjo ningún run tras el settle de liveness (~90s). Transición Creator→Reviewer materializada por ESTADO (camino RESIDUAL): `needs-review` aplicada con el PAT en el mismo job (repesca finplan#1382, AP-016). Idempotente por dedupe: si el evento hubiera disparado, este step no habría tocado nada. Si el stub del Reviewer de este repo no declara `ready_for_review` en sus `types`, este disparo es esperado (MIGRATION.md, AP-094).\n\n'
                 + `diagnóstico: ventana=${ventana} · runs vistos=${second.vistos} · filtro name=${REVIEWER_WF}\n(1.ª lectura, antes del settle: ${first.vistos} runs)\n\n<!-- open-review-failsafe -->` });
             core.warning(`open-review-failsafe: PR #${pr.number} sin run del Reviewer para ${quien} — needs-review aplicada por PAT (evento opened/ready_for_review perdido o no cableado en el stub).`);
+
+      # AP-153 (central#473): terminal del redactor de ley → labels, con el PAT
+      # (un `labeled` del GITHUB_TOKEN no convoca al job `ley-revision` ni a
+      # epic-merge). Va DESPUÉS del rescate (el push residual ya está en la rama)
+      # y ANTES de la entrega (un re-arm diferido no adelanta a las labels).
+      # Subida de nivel primero (`ley:nX` → `ley:nN`); `hecho` ⇒
+      # `ley-revision:pendiente`; `correccion-hecha` ⇒ `ley-revision:corregido`
+      # en N1 o `ley-revision:pendiente` en N2 (la subida 1→2 cuenta como N2);
+      # `bloqueado` o sin terminal ⇒ `estado:esperando-architect` SIN `stalled`
+      # (architect-resolve no gobierna PRs de ley; re-arma el Architect con una
+      # mención). Solo cuenta un terminal de esta sesión. Lógica en
+      # `ley-redactor.cjs` (`decidirPostStep`; banco `check-ley-redactor.mjs`).
+      - name: Materializar el terminal del redactor de ley (AP-153)
+        if: |
+          always()
+          && steps.preflight.outputs.dead != 'true'
+          && steps.ley_ruta.outputs.ruta == 'redactor'
+          && steps.creator.outcome != 'skipped'
+        uses: actions/github-script@v7
+        env:
+          ARM_PAT: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+          DESDE: ${{ steps.ley_ruta.outputs.desde }}
+        with:
+          script: |
+            const O = { owner: context.repo.owner, repo: context.repo.repo };
+            const n = (context.payload.pull_request && context.payload.pull_request.number) || context.payload.issue.number;
+            const WS = process.env.GITHUB_WORKSPACE || process.cwd();
+            const pat = async (method, path, body) => {
+              const res = await fetch(`https://api.github.com/repos/${O.owner}/${O.repo}${path}`, {
+                method, headers: { Authorization: `Bearer ${process.env.ARM_PAT}`, Accept: 'application/vnd.github+json' },
+                body: body ? JSON.stringify(body) : undefined });
+              if (!res.ok && res.status !== 404) core.warning(`ley-redactor ${method} ${path}: HTTP ${res.status}`);
+              return res;
+            };
+            let LRD = null;
+            for (const p of [`${WS}/.cola-central/vendored/scripts/ley-redactor.cjs`, `${WS}/scripts/ley-redactor.cjs`]) {
+              try { LRD = require(p); break; } catch (e) { /* siguiente ubicación */ }
+            }
+            if (!LRD) {
+              core.warning('ley-redactor.cjs no disponible: el terminal del redactor NO se materializa.');
+              await pat('POST', `/issues/${n}/comments`, { body: '**claude-code · redactor de ley** (AP-153): el post-step no pudo cargar `ley-redactor.cjs`; el terminal de esta sesión no se ha materializado en labels. `estado:esperando-architect`: Architect, mira el cierre del redactor y pon la label que toque.' });
+              await pat('POST', `/issues/${n}/labels`, { labels: ['estado:esperando-architect'] });
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({ ...O, pull_number: n });
+            const comments = await github.paginate(github.rest.issues.listComments, { ...O, issue_number: n, per_page: 100 });
+            const d = LRD.decidirPostStep({ labels: pr.labels, comments, desde: process.env.DESDE });
+            core.notice(`ley-redactor #${n}: terminal=${d.terminal || 'ninguno'} nivel=${d.nivel ?? '?'} ⇒ ${d.ops.map(o => o.op === 'quitar' ? `−${o.label}` : `+[${o.labels}]`).join(' ') || 'sin labels'}`);
+            if (d.comentario) await pat('POST', `/issues/${n}/comments`, { body: d.comentario });
+            for (const o of d.ops) {
+              if (o.op === 'quitar') await pat('DELETE', `/issues/${n}/labels/${encodeURIComponent(o.label)}`);
+              else await pat('POST', `/issues/${n}/labels`, { labels: o.labels });
+            }
 
       # central#327 (ruling mensual 2026-10-06, punto 3): ENTREGA al cierre del
       # turno, antes de «Materializar muerte…» y del `turn-close-failsafe`. Reúne
@@ -3831,6 +3959,7 @@ jobs:
       - name: Auto-label based on Creator's closing tag
         if: |
           success()
+          && steps.ley_ruta.outputs.ley != 'true'
           && steps.check_pause.outputs.paused != 'true'
           && steps.check_iterations.outputs.cap_reached != 'true'
           && steps.check_chain.outputs.broken != 'true'
@@ -4159,6 +4288,7 @@ jobs:
         # el path crítico Creator→Reviewer del Auto-label.
         if: |
           success()
+          && steps.ley_ruta.outputs.ley != 'true'
           && steps.check_pause.outputs.paused != 'true'
           && steps.check_iterations.outputs.cap_reached != 'true'
           && steps.check_chain.outputs.broken != 'true'
@@ -4324,6 +4454,7 @@ jobs:
         # watchdog queda como red de segunda línea, no como camino primario.
         if: |
           success() && steps.pr_head_before.outputs.sha != ''
+          && steps.ley_ruta.outputs.ley != 'true'
           && github.event_name == 'issue_comment' && github.event.issue.pull_request
         uses: actions/github-script@v7
         env:
@@ -4383,6 +4514,7 @@ jobs:
         id: launch_next
         if: |
           success()
+          && steps.ley_ruta.outputs.ley != 'true'
           && steps.check_pause.outputs.paused != 'true'
           && steps.check_iterations.outputs.cap_reached != 'true'
           && steps.check_chain.outputs.broken != 'true'

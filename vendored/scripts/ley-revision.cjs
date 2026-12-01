@@ -127,7 +127,8 @@ function decidirPostStep({ labels, comments, headSha, desde }) {
     return { veredicto: 'lgtm', ronda, nivel, failOpen: false, humanNeeded: false,
       poner: [REV.lgtm], quitar: quitar(REV.hallazgos, REV.corregido), comentario: null };
   }
-  // hallazgos: N1 es una sola pasada (el Architect corrige y pone `corregido`);
+  // hallazgos: N1 es una sola pasada (corrige el redactor y su post-step pone
+  // `corregido`, AP-153; el Architect solo en redacción manual);
   // N2, hasta 3 rondas; la 3.ª con hallazgos ⇒ `human-needed` (sin `stalled`:
   // architect-resolve no gobierna PRs de ley).
   const humanNeeded = nivel === 2 && ronda >= RONDAS_N2;
