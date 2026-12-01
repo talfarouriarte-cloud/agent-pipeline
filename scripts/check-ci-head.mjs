@@ -191,6 +191,16 @@ if (ciStep.with && typeof ciStep.with.script === 'string') {
     afirma(ex.length === 1, `(int) \`.pipeline/\` debe quedar en .git/info/exclude una sola vez (hay ${ex.length})`);
     rmSync(ws, { recursive: true, force: true });
   }
+  { // AP-162: con `HEAD_SHA` (head resuelto al arrancar) lee ESE SHA, sin `pulls.get` propio
+    const ws = montar(true);
+    const OTRO = 'f'.repeat(40);
+    const g = simula();
+    await run({ github: g, context, core: core() }, { env: { GITHUB_WORKSPACE: ws, HEAD_SHA: OTRO } });
+    const t = readFileSync(join(ws, '.pipeline/ci-head.md'), 'utf8');
+    afirma(t.split('\n')[0].includes(`SHA ${OTRO}`) && !g.pedidos.some(p => p[0] === 'pulls.get') && g.pedidos.some(p => p[0] === 'listForRef' && p[1] === OTRO),
+      `(int AP-162) con HEAD_SHA el step debe leer el CI de ese SHA sin pulls.get: ${JSON.stringify(t.split('\n')[0])}`);
+    rmSync(ws, { recursive: true, force: true });
+  }
   { // sin módulo: fichero de fallo, warning, sin lanzar
     const ws = montar(false);
     const c = core();
