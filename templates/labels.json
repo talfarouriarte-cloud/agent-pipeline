@@ -170,6 +170,16 @@
     "description": "AP-116: override humano del gate de crítica — se arma sin pasar por el Critic"
   },
   {
+    "name": "cambia-calculo",
+    "color": "d93f0b",
+    "description": "AP-150: cambia una regla de cálculo; no se arma sin su ADR en la ley (la pone el Architect)"
+  },
+  {
+    "name": "ley-pendiente",
+    "color": "fbca04",
+    "description": "AP-150: arm retenido por la puerta de ley; la quita el Watchdog al aterrizar la ley"
+  },
+  {
     "name": "launch-hold",
     "color": "fbca04",
     "description": "LGTM que condiciona el eslabón siguiente; epic-merge no lanza launch-next"

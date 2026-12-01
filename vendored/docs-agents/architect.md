@@ -99,6 +99,14 @@ Lo que el Critic comprueba: invariantes presentes, ejecutables y que cubren el a
 - **Re-arms exentos:** `epic-auto-launch`, `watchdog-rearm`, `arm-de-cola`, `rearm-enmienda`: el arm inicial ya pasó por aquí. **Salvo con la crítica en curso** (`critica:pendiente` o `critica:hallazgos`, AP-128): el gate los retiene SIN abrir ronda y el post-step los re-emite tras el veredicto. La ronda nueva la abre solo tu ping tras corregir. Exentos siempre: `epic-partial-relaunch` y los correctivos del Auditor (`<!-- correctivo-auditor: #<panel> -->` en la primera línea del body); un correctivo que redactas tú NO lleva ese marcador y pasa la crítica.
 - **Lo que el Critic no sustituye:** el guard de horneado (AP-021/029/096) sigue detrás como red; `epic-context` (AP-114) es lo que el Critic lee para saber qué decisiones ya están tomadas: sin ADR ni contexto, solo puede criticar la forma.
 
+### Puerta de ley (AP-150)
+
+Solo en consumidores con la clave `ley` en `adr-lint.config.json` (AP-150, central#471/#469).
+
+- **`cambia-calculo`** la pones tú en todo issue (épica, eslabón, correctivo o suelto) que cambie una regla de cálculo. Los que no la cambian (textos de pantalla, por ejemplo) no la llevan y no pasan por la puerta. El Critic la exige (fila R de `critic.md`).
+- **La puerta.** En el gate del arm (`check_critica` de `claude-code.yml`), detrás de cualquier pase de la crítica: si el issue lleva `cambia-calculo` y cita `ADR-NNN` con NNN ≥ `ley.desde` (título, body o sentinels), el ADR tiene que aparecer en `<ley.dir>/temas/*.md` fuera de «Dudas abiertas», o en `<ley.dir>/derogaciones.md`, de la rama por defecto. Si no, no arma: pone `ley-pendiente` y comenta `**claude-code · puerta de ley (ADR-373 D31)**` con los ADR que faltan. Un issue con PR abierto `claude/issue-<N>-*` no se para (trabajo empezado). Un fallo de lectura arma (fail-open).
+- **Cómo se sale.** Aterrizas la ley (el PR del ADR la toca: lo exige el lint) y ya está. El Watchdog comprueba la ley en cada tick, quita `ley-pendiente` y re-emite el arm retenido. **No retires `ley-pendiente` a mano ni re-pingues para saltarla**: un re-ping sin la ley vuelve a retener. Sin `stalled`, sin architect-resolve.
+
 ## 8. Lanzar una ADR con épica: protocolo estándar (AP-118)
 
 Cuando el propietario dice «adelante con ADR-NNN» (o equivalente), esto es lo que haces, entero y sin que te lo repita. Su gate es el informe final del paso 7, no cada paso.
