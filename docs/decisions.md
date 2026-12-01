@@ -4071,6 +4071,8 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 
 **Fecha.** 2026-11-08.
 
+> **Enmienda (2026-12-01, AP-154, central#468).** Tres cambios. (1) §1 *Tope*: dentro de (ii), los seleccionados que casan la `prioridad` declarada del paquete van delante, antes del corte del tope; no añade tests. (2) §1 *Ejecución*: dos pasadas, primero los tests del diff de todos los paquetes con el plazo entero y luego el resto, con el tiempo que queda repartido entre los paquetes. (3) §1 *Publicación* y §4: el marcador admite el sufijo ` diff-incompleto`, y `tiempo-agotado` solo bloquea si lo lleva; un marcador escrito antes de AP-154 (sin el sufijo y sin la frase «Los tests del diff se ejecutaron todos.» en el cuerpo) se sigue cotejando a mano. El criterio falsable «`tiempo-agotado` con todos los tests del diff entre los ejecutados» se lee como «`tiempo-agotado` sin `diff-incompleto`». Ver AP-154.
+
 ## AP-149 — Gate 0 del Watchdog por ítem; la escalada del Creator ya no devuelve el PR a draft; el gate del Reviewer avisa en vez de callar; enmienda AP-047, AP-122 §2, AP-136 y AP-142 §3 (2026-11-10)
 
 **Contexto.** central#443 (origen asesoramiento#3758). Ruling corregido tras la crítica ronda 1, 2026-11-10, fuera de ciclo, posición 28, por delegación del propietario en el Architect del central; crítica ronda 2 en LGTM. En asesoramiento#3758 el Creator escaló dentro de un PR `ready`; AP-136 lo devolvió a draft; tras el ruling y el push nuevo, el post-step «re-review por estado» puso `needs-review` sobre el draft, el gate del Reviewer salió con `run=false` dejando la label puesta, y la cadena quedó 27 min parada sin ninguna label de parada (la detectó el propietario). El backstop del draft huérfano (AP-047) no lo recogió porque el Watchdog no evaluaba nada: su Gate 0 era global y, con la paralelización actual, siempre hay un run vivo (asesoramiento, 2026-11-10 08:03–12:21 UTC: 40 de 40 runs `success` del Watchdog salieron por el gate). La hipótesis de la propuesta (el backstop cede por marcadores de escalada del hilo) era falsa: no los lee.
@@ -4245,6 +4247,41 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 - Los N1, en una sola pasada.
 - 0 ediciones del redactor fuera de `<ley.dir>` salvo la línea de nivel.
 - 0 sesiones duplicadas del redactor sobre un PR.
+- Banco verde.
+
+**Fecha.** 2026-12-01.
+
+## AP-154 — `related-tests` en dos pasadas (los tests del diff primero, en todos los paquetes), plazo de la segunda repartido, `prioridad` declarada por paquete y sufijo `diff-incompleto` en el marcador; enmienda AP-148 (2026-12-01)
+
+**Contexto.** central#468, con central#447 fundida. Ruling de la revisión mensual del 2026-12-01, posición 36, con LGTM de la crítica en la ronda 1. `relatedTests` recorría los paquetes en el orden de la config con un plazo común de 8 min. Eso tenía dos efectos medidos. (1) En un PR de motor + app, el primer paquete agotaba el plazo y los tests del diff del segundo no se ejecutaban. El gate de AP-148 (`tiempo-agotado` con todos los tests del diff ejecutados) era imposible de cumplir en sesión. En asesoramiento#4317 (aud. #4319) costó 2 sesiones NULO del Creator (84.157 ponderados), 2 rondas del Reviewer con el mismo 🔴 y 51 min de `human-needed`. (2) Dentro de un paquete, tras los del diff, el orden era directos y transitivos por ruta. Las huellas doradas aguas abajo de un cambio de motor caían en «declarados» por tope o por plazo, y salían rojas en el CI tras el LGTM (5 ciclos: aud. asesoramiento#3744, #3750, #3767, #3775, #3797).
+
+**Decisión.**
+1. **Dos pasadas** (`vendored/scripts/related-tests.mjs`). La primera ejecuta los tests del diff (i) de **todos** los paquetes con cambios, en el orden de la config, con el plazo común entero. La segunda ejecuta el resto de la selección de cada paquete.
+2. **Plazo de la segunda pasada, repartido.** El tiempo que queda tras la primera se reparte a partes iguales entre los paquetes con resto. La cuota de cada paquete se calcula al empezarlo: lo que queda dividido entre los paquetes que faltan, él incluido. Así lo que un paquete no gasta pasa al siguiente. El plazo total sigue siendo 8 min. Si un paquete agota su cuota, el resultado es `tiempo-agotado`, pero los paquetes siguientes se ejecutan con su parte.
+3. **`prioridad`.** Clave opcional por paquete en `.claude/related-tests.json`: `"prioridad": ["<glob>", …]`, en el mismo dialecto que `tests` (`globToRegExp`). Dentro de (ii), los seleccionados que casan algún glob van primero (directos y luego transitivos, por ruta) y después los demás, como hasta ahora. El reorden se aplica **antes del corte del tope de 60**: un prioritario entra en el tope antes que un no prioritario. Solo reordena lo que el grafo ya seleccionó y no añade tests. Sin la clave, el orden es el de siempre. Una clave mal formada (que no sea un array de cadenas no vacías) es un error de configuración: `throw`, y `main` sale con exit 2.
+4. **Marcador.** Con `tiempo-agotado` y algún test del diff sin ejecutar, el marcador lleva el sufijo ` diff-incompleto`, después de ` tope-superado-por-diff` si están los dos: `<!-- related-tests: <sha40> <resultado> ejecutados=<n> declarados=<m>[ tope-superado-por-diff][ diff-incompleto] -->`. `MARCA_RE` lo acepta como grupo opcional (grupo 6). Sin sufijo significa lo mismo que antes. Los lectores de `MARCA_RE` (por grep) son solo el script y su banco.
+5. **Mandatos.** `reviewer.md` § «Evidencia de verde»: `tiempo-agotado diff-incompleto` bloquea, con el hallazgo «tests relacionados sin verde en el head (`tiempo-agotado diff-incompleto`): ejecuta los tests del diff». Sin el sufijo, `tiempo-agotado` no bloquea y no hay que cotejar las listas a mano. `creator.md` § (b′) recoge lo mismo en una línea. También se alinean los lectores documentales que señaló la crítica: la fila del marcador en `protocol.md` y la frase del gate en `vendored/CLAUDE.loop.md`.
+6. **Banco** `scripts/check-related-tests.mjs`. Casos (p-a)–(p-h) del ruling, con `exec` y un reloj simulados. El reloj es el parámetro inyectable nuevo `reloj` de `relatedTests`, con `Date.now` por defecto. También se añaden costuras de mandato del sufijo en `reviewer.md`, `creator.md`, `protocol.md` y `CLAUDE.loop.md`.
+
+**Enmienda a AP-148.** §1 *Tope*: el orden dentro de (ii) admite la `prioridad` del paquete delante. §1 *Ejecución*: dos pasadas y plazo de la segunda repartido, en vez de un recorrido por paquete con plazo común. §1 *Publicación* y §4 *Evidencia del head*: el marcador admite ` diff-incompleto`, y `tiempo-agotado` bloquea solo con él. El criterio falsable de AP-148 «`tiempo-agotado` con todos los tests del diff entre los ejecutados» se lee como «`tiempo-agotado` sin `diff-incompleto`».
+
+**Decisiones del Creator declaradas.**
+- *Lotes por pasada.* Los lotes de 25 se forman por separado en cada pasada. En un paquete con (i) y resto, el último lote de (i) ya no se completa con directos. El orden de ejecución y el marcador no cambian (caso (p-f)), pero puede haber un subproceso más que antes.
+- *`diff-incompleto` solo con `tiempo-agotado`*, como dice el ruling: con `rojo` el marcador ya bloquea.
+- *Cuota por paquete calculada al empezarlo*, sobre el tiempo real que queda. Es la forma mecánica de «a partes iguales» con «lo que uno no gasta pasa al siguiente».
+- *`prioridad: []`* es válida y no tiene efecto.
+- *Base de trabajo.* El ruling pide ir después de la posición 35 (central#441, mismo fichero). Al empezar, #441 seguía abierta sin PR (`critica:hallazgos`), así que este PR parte de `main` en `8019b6e`. Si #441 entra antes, se rebasa sobre ella.
+
+**Qué NO.** No sube el tope (60) ni el plazo (8 min). Sin modo `--listar` (punto 3 de #447). Los globs de `prioridad` de asesoramiento los declara el Architect de asesoramiento.
+
+**Riesgos.** (a) Si la primera pasada sola supera los 8 min (un diff con muchos tests lentos), el marcador sale `diff-incompleto` y el Reviewer bloquea: la salida es partir el PR. (b) Un glob de `prioridad` demasiado amplio llena el tope con prioritarios y empuja a «declarados» a directos que antes entraban. Lo declara el consumidor y lo mide el criterio a 30 días. (c) *Marcadores anteriores al despliegue.* El comentario `related-tests` de un head que ya existía no se regenera hasta el siguiente push: en un PR de dos paquetes en vuelo, el marcador del script viejo puede ser `tiempo-agotado` sin sufijo con tests del diff sin ejecutar (el caso de asesoramiento#4317). Solo el script de AP-154 escribe «Los tests del diff se ejecutaron todos.» en el cuerpo, así que `reviewer.md` trata un `tiempo-agotado` sin `diff-incompleto` y sin esa frase como anterior a AP-154 y coteja las listas a mano, como con AP-148. Costura en el banco.
+
+**Términos de AP-099.** (b), en el mismo eje que la posición 35. Par de calidad: la fuga Creator → CI.
+
+**Criterio falsable (30 días, asesoramiento).**
+- 0 marcadores `diff-incompleto` en un head con LGTM.
+- 0 LGTM sobre PRs de dos paquetes cuyo marcador no ejecutó los tests del diff de alguno.
+- Con `prioridad` declarada, 0 rojos tras el LGTM en un test que casa sus globs y quedó en «declarados».
 - Banco verde.
 
 **Fecha.** 2026-12-01.
