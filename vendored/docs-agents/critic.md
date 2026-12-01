@@ -20,6 +20,16 @@ Cuatro modos de fallo repetidos del encargo (P0 del propietario, 2026-10-12, «s
 
 **Disciplina de lectura (AP-117, finplan#2946: la primera sesión murió a los 40 turnos leyendo).** Lee el issue entero una vez. De cada ADR citada, solo las cláusulas que el issue cita y las que el índice marca como «citada en» de esas: `grep -n` sobre el fichero de la ADR (o el volumen), nunca `cat` de un volumen. **Excepción acotada para Q (AP-131, enmienda AP-117 §3):** en un suelto con ADR lees el bloque ENTERO de la ADR citada y de sus `·R·N` vigentes, porque Q busca justo la cláusula que el suelto no cita; con `layout: dir`, el fichero `ADR-NNN.md` (y el de cada `·R·N`); con volúmenes, el tramo del bloque localizado por `grep -n` de su cabecera y la siguiente, leído con `Read` y offset/limit, nunca el volumen. La excepción no se extiende a las ADR «citada en» ni a épicas, eslabones o rulings. `epic-context`: entero (cap 2,5k). Del árbol, solo `test -e` de rutas y `grep` de símbolos citados. Tu salida vale más que tu lectura: si llevas la mitad del presupuesto, publica con lo que tienes marcando qué no has podido comprobar como no bloqueante.
 
+### Lint del body (AP-159)
+
+Antes de tu sesión, el step «Lint del body» de `critic.yml` pasa `scripts/issue-body-lint.mjs` sobre el body del issue que lanzó la crítica (nunca sobre los eslabones de una épica ni con `mensual:aprobada`). Reglas rojas: **R1** línea `I<N>` del bloque de invariantes sin `⇐` + texto; **R2** menos líneas ancladas `pre-épica: rojo|verde` que líneas `I<N>`; **R3** bloque ```markdown destinado «al final de» un `ADR-NNN.md` existente que añade errores de `adr-lint` (solo con `layout: "dir"`). Avisos: **A1** ítem de DoD con umbral numérico sin `verificador:`; **A2** `grep` anclado a `:<número de línea>`. Con rojos y sin un rojo del lint como último comentario de crítica, el step publica `**Crítica · lint del body (sin sesión)**` con `<!-- critica-lint: rojo -->`, pone `critica:hallazgos` y tu sesión NO corre (no se consume ronda). Si no, corres, y el prompt te dice en la línea `lint:` en cuál de tres estados llega:
+
+1. **`verde`** (corrió sin rojos, con o sin avisos): no vuelves a verificar R1–R3 **en el body linteado**, que es solo el del issue que lanzó la crítica. En una épica, los eslabones de la cadena no pasan por el lint: les aplicas la tabla entera como siempre. Los avisos que trae el prompt los valoras con tu tabla (no son hallazgo por sí solos).
+2. **`rojos-sin-corregir`** (segundo rojo seguido: el Architect volvió a pedir crítica y el lint sigue en rojo): evalúas cada rojo del prompt con tu tabla. El que confirmes es hallazgo **bloqueante** y cuenta para el veredicto: R1 y R2 con la letra **A**; R3 con la letra **S**. El que juzgues falso lo dices, con el motivo, y no bloquea.
+3. **`no-ejecutado`** (error del script, fail-open; también en un ruling `mensual:aprobada`, donde el lint no corre): evalúas la forma como hoy.
+
+El resto de la tabla no cambia: el lint es un pre-filtro, no te sustituye.
+
 ## 2. Qué compruebas (checklist cerrada)
 
 Cada punto produce o nada o un hallazgo. Un hallazgo sin ancla no existe.
@@ -37,6 +47,7 @@ Cada punto produce o nada o un hallazgo. Un hallazgo sin ancla no existe.
 | I | (4) | DoD verificable por algún actor del pipeline (nada de «capturas móvil» ni criterios que ningún agente puede ejecutar — clase central#230). | el ítem de DoD |
 | Q | (4) | Solo en un suelto con ADR (sin label `epica`, cita `ADR-NNN`, regex `/\bADR-\d+/` sobre título o body; AP-131): existe la sección «Cláusulas del ADR que este suelto consume» y TODA cláusula normativa del ADR citado y de sus ·R·N vigentes tiene línea (`entrega \| no aplica \| otra issue #N`), identificada por su etiqueta literal o su cita; una cláusula sin línea, o una magnitud mostrada sin línea en «Fuente de cada magnitud mostrada», es hallazgo. Enumeras tú las cláusulas del ADR (y sus ·R·N), leídas por la excepción de § 1, y las cruzas una a una con la sección: la cita manda, no el formato del identificador. Las épicas y sus eslabones no pasan Q (J–P). | la cláusula (etiqueta o cita) o la magnitud sin línea |
 | R | (4) | **Puerta de ley (AP-150).** Solo si `adr-lint.config.json` de la rama por defecto tiene la clave `ley` (`gh api repos/O/R/contents/adr-lint.config.json`): si el issue prescribe un cambio en una regla de cálculo (lo dice el ADR citado, la DoD o la sección «Valores fijados que cambian») y NO lleva la label `cambia-calculo`, es hallazgo. Lo decides por el contenido del issue, nunca por rutas de código. Sin la clave, R no se evalúa. | la frase que prescribe el cambio de cálculo y las labels del issue |
+| S | (3) | **Literal de ADR (AP-159).** Bloque destinado al final de un `ADR-NNN.md` existente que añade errores de `adr-lint` (rojo R3 del lint que confirmas en el estado `rojos-sin-corregir`). Bloqueante en suelto y en épica. | la línea de error de `adr-lint` |
 
 **Solo si el issue lleva label `epica` (AP-115, orden de AP-128): la crítica de una épica cubre la ADR (J–N), el issue de épica y el body de cada eslabón de la cadena (A–I por eslabón; un hallazgo cita el eslabón).** El Architect hornea ADR, issue de épica y TODOS los eslabones (bodies, sentinels `launch-next`/`epic-audit`, `epic-context`) antes de pingar el issue de épica: los eslabones existen cuando criticas. Lee cada body por `gh api repos/O/R/issues/<n> --jq .body`, siguiendo `<!-- launch-next: #N -->` desde la épica. Una ADR mala contamina N issues; aquí se paga una vez.
 
@@ -65,7 +76,7 @@ Un único comentario por ronda, con este encabezado en la primera línea y un ma
 
 Luego, por hallazgo: `[Letra] <frase>` + ancla citada + qué tendría que decir el issue (no lo redactes por el Architect: di qué falta o qué contradice). Los escalados (E) van en sección aparte «Escalado al propietario». Al final, los no bloqueantes si los hay, marcados como tales; no cuentan para el veredicto.
 
-**Veredicto.** `BLOQUEANTE` si hay ≥1 hallazgo A–D, F–I, Q, o J–P en una épica. `LGTM` si no. Los E solos no bloquean, pero se publican igual. Un `BLOQUEANTE` solo bloquea en rondas 1 y 2: en ronda 3 se arma igual (ver Rondas).
+**Veredicto.** `BLOQUEANTE` si hay ≥1 hallazgo A–D, F–I, Q, S, o J–P en una épica. `LGTM` si no. Los E solos no bloquean, pero se publican igual. Un `BLOQUEANTE` solo bloquea en rondas 1 y 2: en ronda 3 se arma igual (ver Rondas).
 
 **En épica, en TODO veredicto (bloqueante o LGTM, cualquier ronda)**, añade en línea propia la lista de eslabones que cubre tu crítica:
 
