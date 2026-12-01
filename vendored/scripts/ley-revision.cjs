@@ -20,13 +20,17 @@
 //    (`esPrLey` + config de la base); el banco la ejercita sobre el step real.
 //
 // MARCADORES (fila en `protocol.md` § Marcadores):
-//  - `<!-- ley-revision: <lgtm|hallazgos> sha=<sha40> -->` — PRIMERA línea del
-//    veredicto del revisor de ley; `<sha40>` es el `pull_request.head.sha` del
-//    evento del job (lo inyecta el workflow en el prompt; el post-step lo
-//    comprueba, como AP-139 Decisión 1).
-//  - `<!-- ley-revision-no-realizada: <sha40> -->` — post-step, sesión sin
-//    veredicto para ese head: fail-open a `ley-revision:lgtm` (como el Critic).
-//    El camino `ley` lo cuenta como un `lgtm` sobre `<sha40>`.
+//  - `<!-- ley-revision: lgtm|hallazgos ronda=N sha=<sha40> -->` — PRIMERA línea
+//    del veredicto del revisor de ley (literal del ruling); `<sha40>` es el
+//    `pull_request.head.sha` del evento del job y `N` la ronda, que el workflow
+//    inyecta en el prompt; el post-step comprueba el SHA (como AP-139
+//    Decisión 1). La ronda que cuenta es la del hilo (veredictos previos + 1),
+//    no la declarada.
+//  - `<!-- ley-revision-no-realizada -->` (literal del ruling) + `<!--
+//    ley-revision-no-realizada-sha: <sha40> -->`, cada uno en su línea —
+//    post-step, sesión sin veredicto para ese head: fail-open a
+//    `ley-revision:lgtm` (como el Critic). El camino `ley` lo cuenta como un
+//    `lgtm` sobre `<sha40>`.
 //  - `<!-- ley-merge-bloqueado: <sha40> -->` — camino `ley` de `epic-merge`,
 //    una vez por head, cuando no mergea. Sin labels: se reintenta re-poniendo la
 //    label de merge.
@@ -48,8 +52,9 @@ const GUARD_SONDEO_MS = 10 * 60 * 1000;
 const LEY_CONFIG = 'adr-lint.config.json';
 const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
-const VEREDICTO_RE = /^[ \t]*<!--\s*ley-revision:\s*(lgtm|hallazgos)\s+sha=([0-9a-f]{40})\s*-->[ \t]*$/;
-const NO_REALIZADA_RE = /^[ \t]*<!--\s*ley-revision-no-realizada:\s*([0-9a-f]{40})\s*-->[ \t]*$/m;
+const VEREDICTO_RE = /^[ \t]*<!--\s*ley-revision:\s*(lgtm|hallazgos)(?:\s+ronda=(\d+))?\s+sha=([0-9a-f]{40})\s*-->[ \t]*$/;
+const NO_REALIZADA_RE = /^[ \t]*<!--\s*ley-revision-no-realizada\s*-->[ \t]*$/m;
+const NO_REALIZADA_SHA_RE = /^[ \t]*<!--\s*ley-revision-no-realizada-sha:\s*([0-9a-f]{40})\s*-->[ \t]*$/m;
 const marcaBloqueo = (sha) => `<!-- ley-merge-bloqueado: ${sha} -->`;
 
 const nombres = (labels) => (labels || []).map((l) => (typeof l === 'string' ? l : l && l.name)).filter(Boolean);
@@ -83,7 +88,7 @@ async function cargarCfgLey({ github, owner, repo, ref }) {
 function veredictoDe(body) {
   const primera = String(body || '').split('\n').find((l) => l.trim()) || '';
   const m = primera.match(VEREDICTO_RE);
-  return m ? { veredicto: m[1], sha: m[2] } : null;
+  return m ? { veredicto: m[1], ronda: m[2] ? Number(m[2]) : null, sha: m[3] } : null;
 }
 // Veredictos de confianza en orden cronológico. El fail-open cuenta como `lgtm`
 // sobre su SHA (`failOpen: true`): no es una ronda de revisión.
@@ -93,7 +98,7 @@ function veredictos(comments) {
     if (!c || !TRUSTED.has(c.author_association)) continue;
     const v = veredictoDe(c.body);
     if (v) { out.push({ ...v, created_at: c.created_at, failOpen: false }); continue; }
-    const f = String(c.body || '').match(NO_REALIZADA_RE);
+    const f = NO_REALIZADA_RE.test(String(c.body || '')) && String(c.body || '').match(NO_REALIZADA_SHA_RE);
     if (f) out.push({ veredicto: 'lgtm', sha: f[1], created_at: c.created_at, failOpen: true });
   }
   return out;
@@ -103,6 +108,9 @@ function veredictos(comments) {
 // el veredicto publicado en ESTA ejecución y sobre el head del evento.
 // Devuelve labels a poner/quitar, si hay `human-needed` y el comentario a
 // publicar (fail-open o tope de rondas), o null.
+// Ronda que toca a la convocatoria actual: veredictos reales del hilo + 1.
+const rondaSiguiente = (comments) => veredictos(comments).filter((v) => !v.failOpen).length + 1;
+
 function decidirPostStep({ labels, comments, headSha, desde }) {
   const { nivel } = nivelDe(labels);
   const vs = veredictos(comments).filter((v) => !v.failOpen);
@@ -114,7 +122,7 @@ function decidirPostStep({ labels, comments, headSha, desde }) {
       poner: [REV.lgtm], quitar: quitar(REV.hallazgos, REV.corregido), comentario: textoFailOpen(headSha) };
   }
   const v = vs[idx];
-  const ronda = idx + 1;
+  const ronda = idx + 1;   // la del hilo; `v.ronda` (declarada) solo informa
   if (v.veredicto === 'lgtm') {
     return { veredicto: 'lgtm', ronda, nivel, failOpen: false, humanNeeded: false,
       poner: [REV.lgtm], quitar: quitar(REV.hallazgos, REV.corregido), comentario: null };
@@ -132,7 +140,8 @@ function textoFailOpen(sha) {
   return [
     `**reviewer · revisor de ley sin veredicto** (AP-152): la sesión no publicó el veredicto \`ley-revision\` para \`${String(sha).slice(0, 7)}\`. Fail-open, como el Critic: \`ley-revision:lgtm\` sobre este head. Architect: la ley de este PR entra sin revisión; si la quieres, quita \`ley-revision:lgtm\` y vuelve a poner \`ley-revision:pendiente\` antes de que se mergee.`,
     '',
-    `<!-- ley-revision-no-realizada: ${sha} -->`,
+    '<!-- ley-revision-no-realizada -->',
+    `<!-- ley-revision-no-realizada-sha: ${sha} -->`,
   ].join('\n');
 }
 function textoTope(sha, ronda) {
@@ -151,10 +160,13 @@ function ficherosFuera(ficheros) {
 }
 
 // Eventos de la timeline del PR (`issues.listEventsForTimeline`), en orden.
-// Último push: el máximo entre la fecha de committer de cada `committed` y el
-// `created_at` de cada `head_ref_force_pushed`. Sin eventos ⇒ null.
-function ultimoPush(eventos) {
-  let t = null;
+// Último push: el máximo entre la fecha de committer de cada `committed`, el
+// `created_at` de cada `head_ref_force_pushed` y `pushHead` (ISO: el `created_at`
+// del primer run de Actions sobre el head, que nace con el push; la fecha de
+// committer puede ser anterior al push: commit local a T0, label a T1, push a
+// T2). Sin nada ⇒ null.
+function ultimoPush(eventos, pushHead) {
+  let t = pushHead && Number.isFinite(Date.parse(pushHead)) ? Date.parse(pushHead) : null;
   for (const e of eventos || []) {
     const s = e && e.event === 'committed' ? (e.committer && e.committer.date) : e && e.event === 'head_ref_force_pushed' ? e.created_at : null;
     const ms = s ? Date.parse(s) : NaN;
@@ -172,9 +184,9 @@ function labelPuestaEn(eventos, nombre) {
   }
   return t;
 }
-const posteriorAlPush = (eventos, nombre) => {
+const posteriorAlPush = (eventos, nombre, pushHead) => {
   const l = labelPuestaEn(eventos, nombre);
-  const p = ultimoPush(eventos);
+  const p = ultimoPush(eventos, pushHead);
   return l !== null && (p === null || l > p);
 };
 
@@ -199,7 +211,7 @@ function estadoGuard(jobs, nombre) {
 //  - `bloqueado`: no mergea; marcador `ley-merge-bloqueado` una vez por head.
 //  - `esperar-guard`: guard en curso; el llamante sondea hasta 10 min.
 //  - `merge`.
-function decidirMerge({ cfgLey, trigger, labels, pausaCola, baseRef, defaultBranch, ficheros, comments, headSha, eventos, guard }) {
+function decidirMerge({ cfgLey, trigger, labels, pausaCola, baseRef, defaultBranch, ficheros, comments, headSha, eventos, pushHead, guard }) {
   if (!cfgLey) return { accion: 'no-aplica', motivo: 'sin clave `ley` en la config de la base' };
   if (baseRef !== defaultBranch) return { accion: 'no-aplica', motivo: `PR contra \`${baseRef}\`, no contra la rama por defecto \`${defaultBranch}\`` };
   if (!DISPARADORES_MERGE.includes(trigger)) return { accion: 'no-aplica', motivo: `label \`${trigger}\` no dispara el camino ley` };
@@ -218,10 +230,10 @@ function decidirMerge({ cfgLey, trigger, labels, pausaCola, baseRef, defaultBran
   } else if (trigger === REV.corregido) {
     if (nivel !== 1) return { accion: 'bloqueado', motivo: '`ley-revision:corregido` solo vale en nivel 1 (`ley:n1`)' };
     if (!ls.includes(REV.corregido)) return { accion: 'bloqueado', motivo: '`ley-revision:corregido` ya no está puesta' };
-    if (!posteriorAlPush(eventos, REV.corregido)) return { accion: 'bloqueado', motivo: '`ley-revision:corregido` anterior al último push: quítala y vuelve a ponerla' };
+    if (!posteriorAlPush(eventos, REV.corregido, pushHead)) return { accion: 'bloqueado', motivo: '`ley-revision:corregido` anterior al último push: quítala y vuelve a ponerla' };
   } else {
     if (nivel !== 0) return { accion: 'bloqueado', motivo: '`ley:n0` con otro nivel declarado' };
-    if (!posteriorAlPush(eventos, 'ley:n0')) return { accion: 'bloqueado', motivo: '`ley:n0` anterior al último push: quítala y vuelve a ponerla' };
+    if (!posteriorAlPush(eventos, 'ley:n0', pushHead)) return { accion: 'bloqueado', motivo: '`ley:n0` anterior al último push: quítala y vuelve a ponerla' };
   }
   if (guard === 'success') return { accion: 'merge', motivo: `guard \`${cfgLey.guardCheck}\` verde` };
   if (guard === 'en-curso') return { accion: 'esperar-guard', motivo: `guard \`${cfgLey.guardCheck}\` en curso` };
@@ -235,8 +247,8 @@ const textoBloqueo = (sha, motivo) =>
 
 module.exports = {
   NIVELES, REV, DISPARADORES_MERGE, HOLDS, RONDAS_N2, GUARD_SONDEO_MS, LEY_CONFIG,
-  VEREDICTO_RE, NO_REALIZADA_RE, marcaBloqueo,
-  esPrLey, nivelDe, cfgLeyDe, cargarCfgLey, veredictoDe, veredictos, decidirPostStep,
+  VEREDICTO_RE, NO_REALIZADA_RE, NO_REALIZADA_SHA_RE, marcaBloqueo,
+  esPrLey, nivelDe, cfgLeyDe, cargarCfgLey, veredictoDe, veredictos, rondaSiguiente, decidirPostStep,
   textoFailOpen, textoTope, esRutaLey, ficherosFuera, ultimoPush, labelPuestaEn, posteriorAlPush,
   estadoGuard, decidirMerge, yaBloqueado, textoBloqueo,
 };
