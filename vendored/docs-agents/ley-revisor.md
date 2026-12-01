@@ -38,16 +38,16 @@ Cada punto da nada o un hallazgo. Un hallazgo sin ancla no existe.
 
 ## 3. Formato del veredicto
 
-Un solo comentario (`gh pr comment <N> --body-file <fichero>`). **Primera línea, literal**, con el `PR HEAD SHA` que te da el prompt:
+Un solo comentario (`gh pr comment <N> --body-file <fichero>`). **Primera línea, literal**, con la `RONDA` y el `PR HEAD SHA` que te da el prompt:
 
 ```
-<!-- ley-revision: lgtm sha=<sha40> -->
+<!-- ley-revision: lgtm ronda=<N> sha=<sha40> -->
 ```
 
 o
 
 ```
-<!-- ley-revision: hallazgos sha=<sha40> -->
+<!-- ley-revision: hallazgos ronda=<N> sha=<sha40> -->
 ```
 
 Sin hallazgos ⇒ `lgtm`. Con al menos uno ⇒ `hallazgos`, y cada hallazgo lleva:
@@ -58,7 +58,7 @@ Sin hallazgos ⇒ `lgtm`. Con al menos uno ⇒ `hallazgos`, y cada hallazgo llev
 
 En la ronda N+1, separa los hallazgos resueltos de los que siguen, y marca cada uno como «(nuevo)» o «(ronda N, sin resolver)».
 
-El SHA no lo eliges tú: es el head que el workflow te dio, el que has leído. Un veredicto con otro SHA, o sin la cabecera en la primera línea, no cuenta: el post-step lo trata como sesión sin veredicto.
+El SHA y la ronda no los eliges tú: el SHA es el head que el workflow te dio, el que has leído; la ronda la cuenta el workflow (tus veredictos previos en el hilo + 1). Un veredicto con otro SHA, o sin la cabecera en la primera línea, no cuenta: el post-step lo trata como sesión sin veredicto.
 
 ## 4. Qué pasa después (para que no lo hagas tú)
 
@@ -67,7 +67,7 @@ El post-step del job `ley-revision` de `reviewer.yml`:
 - `lgtm` ⇒ `ley-revision:lgtm`. El camino `ley` de `epic-merge` mergea si el head vivo es el SHA de tu cabecera y el guard del ADR está verde.
 - `hallazgos` en nivel 1 (`ley:n1`) ⇒ `ley-revision:hallazgos`. Una sola pasada: el Architect corrige y pone `ley-revision:corregido`, sin otra ronda.
 - `hallazgos` en nivel 2 (`ley:n2`) ⇒ `ley-revision:hallazgos`. El Architect corrige y vuelve a poner `ley-revision:pendiente` (ronda N+1). En la ronda 3 con hallazgos ⇒ `human-needed`.
-- Sesión sin veredicto ⇒ fail-open: `ley-revision:lgtm` con `<!-- ley-revision-no-realizada: <sha40> -->`. La cadena no se para por un control; por eso tu veredicto tiene que llegar.
+- Sesión sin veredicto ⇒ fail-open: `ley-revision:lgtm` con `<!-- ley-revision-no-realizada -->`. La cadena no se para por un control; por eso tu veredicto tiene que llegar.
 
 ## 5. Disciplina de lectura
 
