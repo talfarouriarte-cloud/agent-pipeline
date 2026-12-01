@@ -201,6 +201,11 @@ jobs:
         with:
           name: suite-steward-metricas
           path: .suite-steward/
+          # upload-artifact v4 excluye los ficheros ocultos por defecto: sin esto
+          # el directorio `.suite-steward/` sube vacío y el job del steward no
+          # encuentra el artifact (todos los runs semanales en rojo desde 2026-11-09).
+          include-hidden-files: true
+          if-no-files-found: error
           retention-days: 7
 
   steward:
