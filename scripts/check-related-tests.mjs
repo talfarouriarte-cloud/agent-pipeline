@@ -379,6 +379,9 @@ for (const prioridad of ['src/**', [''], [1], {}]) {
   // AP-154: `diff-incompleto` bloquea; sin él, `tiempo-agotado` no.
   ok(leer('vendored/docs-agents/reviewer.md').includes('(`tiempo-agotado diff-incompleto`): ejecuta los tests del diff')
     && /`tiempo-agotado` del head sin `diff-incompleto` ⇒[^\n]*no bloquea/.test(leer('vendored/docs-agents/reviewer.md')), 'reviewer.md: `diff-incompleto` bloquea y sin él no (AP-154)');
+  // AP-154: un marcador anterior (PR en vuelo) se reconoce por la ausencia de la frase que solo escribe el script nuevo.
+  ok(leer('vendored/scripts/related-tests.mjs').includes("' Los tests del diff se ejecutaron todos.'")
+    && /sin `diff-incompleto` y \*\*sin\*\* la frase «Los tests del diff se ejecutaron todos\.»[^\n]*anterior a AP-154[^\n]*Coteja las listas a mano/.test(leer('vendored/docs-agents/reviewer.md')), 'reviewer.md: marcador `tiempo-agotado` anterior a AP-154 ⇒ cotejo a mano, con la frase literal del script (AP-154)');
   ok(/`tiempo-agotado diff-incompleto`[^\n]*bloquea/.test(leer('vendored/docs-agents/creator.md')), 'creator.md (b′): `diff-incompleto` bloquea (AP-154)');
   ok(leer('vendored/docs-agents/protocol.md').includes('declarados=<m>[ tope-superado-por-diff][ diff-incompleto] -->'), 'protocol.md: fila del marcador con los dos sufijos en orden (AP-154)');
   ok(/`tiempo-agotado` sin el sufijo `diff-incompleto`/.test(leer('vendored/CLAUDE.loop.md').replace(/\s+/g, ' ')), 'CLAUDE.loop.md: gate con `diff-incompleto` (AP-154)');
