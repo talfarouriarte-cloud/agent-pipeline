@@ -99,9 +99,12 @@ function terminales(comments) {
 
 // Modo de la sesión, deducido del PR (ruling § 2): `correccion` si hay un
 // veredicto `ley-revision: hallazgos` posterior al último terminal del
-// redactor y es el último veredicto real del hilo; si no, `inicial`.
+// redactor y es el último veredicto real del hilo; si no, `inicial`. Solo
+// cuentan los terminales que cierran trabajo (`hecho`, `correccion-hecha`):
+// un `bloqueado` no consume el `hallazgos` pendiente, y el re-arm del
+// Architect tras rectificar el ADR vuelve en modo corrección.
 function modoDe(comments) {
-  const ts = terminales(comments);
+  const ts = terminales(comments).filter((t) => t.terminal !== 'bloqueado');
   const tUlt = ts.length ? Date.parse(ts[ts.length - 1].created_at) : -Infinity;
   const vs = LR.veredictos(comments).filter((v) => !v.failOpen);
   const v = vs[vs.length - 1];

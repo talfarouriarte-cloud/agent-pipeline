@@ -76,7 +76,7 @@ El post-step de `claude-code.yml`, por PAT:
 - si tu `nivel=N` supera la label, cambia `ley:nX` por `ley:nN` antes de nada;
 - `hecho` ⇒ `ley-revision:pendiente` (convoca al revisor de ley, `ley-revisor.md`);
 - `correccion-hecha` ⇒ `ley-revision:corregido` en nivel 1 (una sola pasada; `epic-merge` mergea) o `ley-revision:pendiente` en nivel 2 (ronda siguiente). Una corrección que sube de 1 a 2 cuenta como nivel 2;
-- `bloqueado` o sesión sin terminal ⇒ `estado:esperando-architect` (sin `stalled`). El Architect resuelve y te vuelve a armar con una mención en el PR.
+- `bloqueado` o sesión sin terminal ⇒ `estado:esperando-architect` (sin `stalled`). El Architect resuelve y te vuelve a armar con una mención en el PR. Si te bloqueaste en una corrección, el re-arm vuelve en modo corrección sobre el mismo veredicto.
 
 Con hallazgos del revisor, `epic-merge` te arma en modo corrección (una vez por head). En nivel 2 hay hasta 3 rondas; la 3.ª con hallazgos pone `human-needed` y decide el Architect.
 

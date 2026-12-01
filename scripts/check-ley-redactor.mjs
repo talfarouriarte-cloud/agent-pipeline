@@ -113,6 +113,8 @@ const ops = (d) => d.ops.map((o) => (o.op === 'quitar' ? `-${o.label}` : `+${o.l
   check(LRD.modoDe([term('hecho', 2, -20), ver('hallazgos', A, -10)]) === 'correccion', '(m) `hallazgos` posterior al último terminal ⇒ correccion');
   check(LRD.modoDe([ver('hallazgos', A, -20), term('correccion-hecha', 2, -10)]) === 'inicial', '(m) terminal posterior al `hallazgos` ⇒ inicial');
   check(ruta({ comments: [term('hecho', 2, -20), ver('hallazgos', A, -10)] }).modo === 'correccion', '(m) la ruta lleva el modo deducido');
+  check(LRD.modoDe([term('hecho', 1, -30), ver('hallazgos', A, -20), term('bloqueado', null, -10)]) === 'correccion', '(m) `bloqueado` no consume el `hallazgos` pendiente ⇒ correccion');
+  check(LRD.modoDe([term('bloqueado', null, -10)]) === 'inicial', '(m) `bloqueado` sin veredictos ⇒ inicial');
 
   const DIFF = [
     'diff --git a/docs/decisions/ley/temas/motor.md b/docs/decisions/ley/temas/motor.md',
