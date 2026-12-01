@@ -249,6 +249,14 @@ const arms = (w) => w.creados.filter((c) => C.esArm(c.body));
   o = await correrGate(w, 65, '@claude');
   check(o.blocked === 'false' && !w.issues[65].labels.includes('ley-pendiente') && w.warnings.some((m) => /puerta de ley: lectura fallida/.test(m)),
     'gate (m): fallo de lectura de la ley ⇒ arma con warning (fail-open)');
+  // (m′) fallo parcial de la retención: addLabels sí, createComment no ⇒ arma y
+  // la label que puso esta ejecución sale (sin ley-pendiente en un issue armado).
+  w = mundo({ issues: { 67: { labels: ['cambia-calculo', 'critica:lgtm'], body: 'ADR-380' } }, contenidos: LEYC });
+  w.github.rest.issues.createComment = async () => { throw Object.assign(new Error('502'), { status: 502 }); };
+  o = await correrGate(w, 67, '@claude');
+  check(o.blocked === 'false' && w.añadidas.includes('67:ley-pendiente') && !w.issues[67].labels.includes('ley-pendiente')
+    && w.warnings.some((m) => /puerta de ley: no pude retener/.test(m)),
+    'gate (m′): createComment falla tras poner ley-pendiente ⇒ arma y quita la label (fail-open limpio)');
   // Sin clave ley ⇒ arma sin leer la ley.
   w = mundo({ issues: { 66: { labels: ['cambia-calculo', 'critica:lgtm'], body: 'ADR-380' } }, contenidos: { 'adr-lint.config.json': '{"layout":"dir"}' } });
   o = await correrGate(w, 66, '@claude');
