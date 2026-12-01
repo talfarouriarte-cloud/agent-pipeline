@@ -4310,3 +4310,31 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 - Banco verde.
 
 **Fecha.** 2026-12-01.
+
+## AP-156 — guard de cadena sin tope de 20 eslabones: ciclo, tope agotado y eslabón ilegible con salida propia (2026-12-01)
+
+**Contexto.** central#452, con #456 fundida. Ruling de la revisión mensual del 2026-12-01, posición 34, con LGTM de la crítica en la ronda 2. El step `check_chain` de `claude-code.yml` recorría la cadena `launch-next` con `while (hops++ < 20)`. Si una cadena tenía más de 20 eslabones, el bucle terminaba sin `epic-audit` y llegaba a la misma salida que una cadena rota: `stalled` + `cadena-sin-auditoria`. En asesoramiento#3971 (ADR-347, 35 eslabones) eso costó 33 min de `stalled`, 20 min de `human-needed` y partir la épica a mano en dos tramos con una auditoría intermedia. Es la clase «estado inferido en vez de leído».
+
+**Decisión.**
+1. **Ciclo.** El recorrido lleva un `Set` con los números visitados, el propio incluido. Si un `launch-next` apunta a un número ya visitado, el guard pone `stalled`, da `broken=true` y comenta `ciclo en la cadena — #M vuelve a #K.` con `<!-- cadena-ciclo -->` en línea propia.
+2. **Tope.** `MAX_SALTOS_CADENA = 200`. Si se agota sin `epic-audit`, el guard pone `stalled`, da `broken=true` y comenta con `<!-- cadena-tope-saltos -->` en línea propia. El comentario dice los saltos recorridos y el último número leído. En estos dos casos nunca sale `cadena-sin-auditoria`.
+3. **Eslabón ilegible.** Si `issues.get` de un eslabón falla (404 o cualquier error), la cadena se trata como rota en ese eslabón: `stalled` + `cadena-sin-auditoria`, con el número y el motivo en el comentario. Antes la excepción mataba el step. También vale para el destino del primer `launch-next`.
+4. **Degenerado por su sentido.** `cadena-degradada-a-suelto` se aplica cuando el body del propio issue no tiene `launch-next` ni `epic-audit`. Ya no depende de `hops === 1`. Un `launch-next` propio cuyo destino no se puede leer es cadena rota: no se quita la label de épica y no se arma como suelto.
+5. Sin cambio en la cadena rota de verdad (`cadena-sin-auditoria`, mismo texto), en la acumulación de `hasInvariants`/`invariantsBody` ni en `bakeGuard`.
+6. `vendored/docs-agents/protocol.md`: filas de `cadena-ciclo` y `cadena-tope-saltos`. `vendored/docs-agents/watchdog.md` (régimen de architect-resolve): las dos son defectos de horneado y se re-hornean, no se re-arman.
+7. **Banco** `scripts/check-bake-guard.mjs`: el mock `get` lanza un 404 para los números de `missing`. Casos nuevos: (a) 35 eslabones con `epic-audit` al final, (b) ciclo A→B→A, (c) 201 eslabones sin fin, (c′) 201 eslabones con `epic-audit` en el 201, (e) degenerado, (f) 404 en el destino del primer `launch-next` y (g) 404 en el 3.er eslabón. (b) y (c) afirman `broken=true` (no bloqueante de la crítica ronda 2). (d) es el caso existente «epica multi-eslabón rota», sin tocar. Contra el workflow anterior, el banco da 6 casos en rojo.
+
+**Decisiones del Creator declaradas.**
+- *Orden dentro del bucle.* Primero `epic-audit`, luego `launch-next`, luego el ciclo y por último el tope. Así, una cadena cuyo eslabón 201 lleva `epic-audit` pasa: el tope mide saltos, no eslabones (caso c′).
+- *Espejo `docs/agents/`.* En este repo, `docs/agents/{protocol,watchdog}.md` no están versionados (el graft los sirve y `.git/info/exclude` los excluye). El único fichero fuente es `vendored/docs-agents/`.
+
+**Qué NO.** Sin regla nueva en el checklist de horneado del Architect. No cambia qué dispara el guard ni el dry-run de AP-029.
+
+**Términos de AP-099.** (a) Un `human-needed` y una épica partida a mano. Coste en (b): una lectura de API por eslabón al armar, sin sesión.
+
+**Criterio falsable (30 días).**
+- 0 `cadena-sin-auditoria` sobre cadenas que terminan en `epic-audit`.
+- Toda épica de más de 20 eslabones arma su primer eslabón sin `stalled` del guard.
+- Banco verde.
+
+**Fecha.** 2026-12-01.

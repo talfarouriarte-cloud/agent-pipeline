@@ -26,7 +26,7 @@ const BLOCK_OK = '## Invariantes funcionales\n\n- I1 ⇐ ADR-1 A1: x\n  pre-épi
 const BLOCK_NO_DRY = '## Invariantes funcionales\n\n- I1 ⇐ ADR-1 A1: x\n  pre-correctivo: rojo — reproducido\n- I2 ⇐ ADR-1 A2: y\n  pre-correctivo: verde — no-regresión\n';
 const TAIL = '\n<!-- epic-audit: correctivos #1-#1 -->';
 
-async function caso({ labels, body = '', created = NOW, comments = [], arm = '@claude arma', chain = {}, pr = false }) {
+async function caso({ labels, body = '', created = NOW, comments = [], arm = '@claude arma', chain = {}, missing = [], pr = false }) {
   const calls = { labels: [], comments: [], removed: [] };
   const outputs = {};
   const issue = { number: 1, labels: labels.map(name => ({ name })), body, created_at: created, ...(pr ? { pull_request: {} } : {}) };
@@ -35,7 +35,10 @@ async function caso({ labels, body = '', created = NOW, comments = [], arm = '@c
     addLabels: async a => { calls.labels.push(...a.labels); },
     removeLabel: async a => { calls.removed.push(a.name); },
     createComment: async a => { calls.comments.push(a.body); },
-    get: async a => ({ data: { body: chain[a.issue_number] || '' } }),
+    get: async a => {
+      if (missing.includes(a.issue_number)) { const e = new Error('Not Found'); e.status = 404; throw e; }
+      return { data: { body: chain[a.issue_number] || '' } };
+    },
   } } };
   const context = { repo: { owner: 'o', repo: 'r' }, payload: { issue, comment: { body: arm } } };
   const core = { setOutput: (k, v) => { outputs[k] = String(v); }, setFailed: m => { outputs.failed = m; }, notice() {}, warning() {} };
@@ -44,6 +47,14 @@ async function caso({ labels, body = '', created = NOW, comments = [], arm = '@c
 }
 
 const has = (r, re) => r.comments.some(c => re.test(c));
+// AP-156: cadena lineal 1 → 2 → … → n (el 1 es el propio issue); `fin` es el
+// body del eslabón n.
+const cadena = (n, fin) => {
+  const chain = {};
+  for (let i = 2; i < n; i++) chain[i] = `Eslabón ${i}\n<!-- launch-next: #${i + 1} -->`;
+  chain[n] = fin;
+  return chain;
+};
 const BANCO = [
   ['suelto correctivo sin bloque ⇒ stall sin-invariantes',
     { labels: ['correctivo'], body: 'Issue suelto.' },
@@ -108,6 +119,31 @@ const BANCO = [
   ['epica multi-eslabón rota ⇒ cadena-sin-auditoria (regresión)',
     { labels: ['epica'], body: 'x\n<!-- launch-next: #2 -->', chain: { 2: 'sin sentinel' } },
     r => r.broken === 'true' && has(r, /<!-- cadena-sin-auditoria -->/)],
+  // AP-156 (central#452/#456): el tope 20 ya no confunde una cadena larga con una rota.
+  ['(a) epica de 35 eslabones con epic-audit al final ⇒ pasa',
+    { labels: ['epica'], body: BLOCK_OK + '\n<!-- launch-next: #2 -->', chain: cadena(35, 'Eslabón 35' + TAIL) },
+    r => r.broken === 'false' && !r.stalled && r.comments.length === 0],
+  ['(b) ciclo A→B→A ⇒ stalled + cadena-ciclo',
+    { labels: ['epica'], body: BLOCK_OK + '\n<!-- launch-next: #2 -->', chain: { 2: 'B\n<!-- launch-next: #1 -->' } },
+    r => r.broken === 'true' && r.stalled && has(r, /^<!-- cadena-ciclo -->$/m) && has(r, /ciclo en la cadena — #2 vuelve a #1\./)
+      && !has(r, /cadena-sin-auditoria/) && !r.removed.includes('epica')],
+  ['(c) cadena de 201 eslabones sin fin ⇒ stalled + cadena-tope-saltos',
+    { labels: ['epica'], body: 'x\n<!-- launch-next: #2 -->', chain: cadena(201, 'Eslabón 201\n<!-- launch-next: #202 -->') },
+    r => r.broken === 'true' && r.stalled && has(r, /^<!-- cadena-tope-saltos -->$/m) && has(r, /200 saltos recorridos, último número leído #201/)
+      && !has(r, /cadena-sin-auditoria/)],
+  ['(c′) cadena de 201 eslabones con epic-audit en el 201 ⇒ pasa (el tope no muerde antes)',
+    { labels: ['epica'], body: BLOCK_OK + '\n<!-- launch-next: #2 -->', chain: cadena(201, 'Eslabón 201' + TAIL) },
+    r => r.broken === 'false' && !r.stalled],
+  ['(e) epica degenerada ⇒ cadena-degradada-a-suelto (regresión)',
+    { labels: ['epica'], body: 'x' },
+    r => r.broken === 'false' && !r.stalled && r.removed.includes('epica') && has(r, /<!-- cadena-degradada-a-suelto -->/)],
+  ['(f) 404 en el destino del PRIMER launch-next ⇒ cadena rota, nunca degenerado',
+    { labels: ['epica'], body: 'x\n<!-- launch-next: #2 -->', missing: [2] },
+    r => r.broken === 'true' && r.stalled && has(r, /<!-- cadena-sin-auditoria -->/) && has(r, /se rompe en #2/)
+      && !r.removed.includes('epica') && !has(r, /cadena-degradada-a-suelto/)],
+  ['(g) 404 en el 3.er eslabón ⇒ cadena-sin-auditoria con el número',
+    { labels: ['epica'], body: 'x\n<!-- launch-next: #2 -->', chain: { 2: 'B\n<!-- launch-next: #3 -->' }, missing: [3] },
+    r => r.broken === 'true' && r.stalled && has(r, /<!-- cadena-sin-auditoria -->/) && has(r, /se rompe en #3/)],
 ];
 
 const rojos = [];
@@ -117,4 +153,4 @@ for (const [nombre, input, ok] of BANCO) {
   if (!ok(r)) rojos.push(`${nombre}: obtenido ${JSON.stringify(r)}`);
 }
 if (rojos.length) { console.error('CHECK-BAKE-GUARD ROJO:'); rojos.forEach(e => console.error('  - ' + e)); process.exit(1); }
-console.log(`check-bake-guard verde: ${BANCO.length} casos del guard de horneado (AP-021/AP-029/AP-096/AP-127).`);
+console.log(`check-bake-guard verde: ${BANCO.length} casos del guard de horneado (AP-021/AP-029/AP-096/AP-127/AP-156).`);

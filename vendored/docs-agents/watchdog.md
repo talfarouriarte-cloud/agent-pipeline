@@ -80,6 +80,8 @@ si existe) antes de escalar a humano: derivable ⇒ publica
 
 **`ley-pendiente` no es tuyo (AP-150).** Un issue con `ley-pendiente` está retenido por la puerta de ley del gate del arm: la ley de la rama por defecto aún no recoge su ADR. Su vuelta es determinista y sin sesión: el step `scan`, delante del Gate 0, re-evalúa la ley en cada tick y, cuando la ley lo recoge, quita la label y re-emite el arm retenido (`ley-gate-reemitido`). El detector `issue-armed-no-pr` cede ante esa label. Si te llega un ítem con `ley-pendiente`, no re-armas, no quitas la label y nunca editas la ley: la espera es legítima mientras la ley no lo recoja.
 
+**Defectos de horneado de la cadena (AP-156).** `cadena-ciclo` y `cadena-tope-saltos` (guard de cadena de `claude-code.yml`) son defectos de horneado: se re-hornean (romper el ciclo, partir la épica), no se re-arman — re-armar sin cambiar la cadena reproduce el mismo `stalled`.
+
 Cuando un ítem recibe `stalled` o publica una escalada ([NEEDS-HUMAN],
 escalada del Auditor, decisión no derivable), la etapa architect NO espera
 al humano: diagnostica (informes, diags de epic-merge, epic-context si
