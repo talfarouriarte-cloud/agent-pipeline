@@ -379,9 +379,11 @@ const BASE_APP = { [PAGE]: 'export default 1;\n', 'packages/app/src/otro.test.ts
 // (r-c) literal que no resuelve ⇒ ignorado sin error; (r-d) literal en un no-test ⇒ sin arista.
 {
   const { r, corridos } = await rt({ ...BASE_APP, 'packages/app/src/c.test.ts': "readFileSync(resolve(__dirname, '../../no/existe.tsx'));\nreadFileSync(`${x}/page.tsx`);\n",
-    'packages/app/src/lector.ts': "export const s = readFileSync(resolve(__dirname, './app/page.tsx'));\n" }, [PAGE]);
+    'packages/engine/src/lector.ts': "export const s = readFileSync(resolve(__dirname, '../../app/src/app/page.tsx'));\n" }, [PAGE]);
   ok(r.resultado === 'verde' && corridos.length === 0, '(r-c) literal que no resuelve (o con interpolación) ⇒ ignorado, sin error');
-  ok(!corridos.includes('packages/app/src/lector.ts') && igual(r.paquetes[0].via, {}), '(r-d) literal en un fichero que no es test ⇒ no crea arista');
+  ok(r.paquetes.find((p) => p.dir === 'packages/engine')?.omitido === true, '(r-d) literal en un fichero que no es test ⇒ no crea arista (su paquete sigue omitido)');
+  ok(RT.aristasRuta({ dir: 'packages/engine', tests: ['src/lector.ts'], leer: () => "readFileSync('../../app/src/app/page.tsx')", existe: () => false, cambiadosRepo: new Set([PAGE]) }).size === 1,
+    '(r-d) control: el mismo literal sí crea arista si el fichero se escanea como test');
 }
 // (r-e) test de engine lee un cambiado de app; engine sin cambios ⇒ no se omite.
 {
@@ -444,6 +446,9 @@ for (const [caso, listas, re] of [
   for (let i = 0; i < 62; i++) fich[`packages/app/src/g/t${String(i).padStart(2, '0')}.test.ts`] = "readFileSync(resolve(__dirname, '../app/page.tsx'));\n";
   const { r, pk } = await rt(fich, [PAGE]);
   ok(pk('packages/app').ejecutar.length === 60 && igual(pk('packages/app').declarar, ['src/g/t60.test.ts', 'src/g/t61.test.ts']) && r.declarados === 2 && r.tope === false, '(r-j) aristas por encima del tope ⇒ declaradas, sin `tope-superado-por-diff`');
+  const b = RT.cuerpo('d'.repeat(40), r);
+  const decl = b.slice(b.indexOf('declarados (los cubre el CI)'));
+  ok(decl.includes('- `packages/app/src/g/t60.test.ts` (ruta)'), '(r-n) el sufijo ` (ruta)` también en «declarados»');
 }
 // (r-k) varios literales unidos con `/`.
 {
