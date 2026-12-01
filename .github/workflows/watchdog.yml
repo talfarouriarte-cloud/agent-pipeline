@@ -587,6 +587,50 @@ jobs:
                 core.notice(`PR #${pr.number}: stalled re-derivado del estado (AP-038).`);
               }
             } catch (e) { core.warning('re-derivación stalled: ' + e.message); }
+            // ── Puerta de ley: vuelta determinista de `ley-pendiente` (AP-150,
+            // central#471). La puerta de `check_critica` (claude-code.yml) retiene
+            // el arm de un issue `cambia-calculo` cuyo ADR no recoge la ley de la
+            // rama por defecto. Esperar a la ley no es una decisión: sin sesión ni
+            // architect-resolve, aquí se re-evalúa `ley-gate.leyEvaluar` y, si ya
+            // arma, se re-emite por PAT el último `arm-retenido`
+            // (`critica.armRetenido`) con `arm-retenido`/`arm-reemitido` (no gasta
+            // cap) y se quita la label. Sin arm vigente (un arm posterior ya pasó
+            // la puerta) ⇒ solo se quita la label. Hold (`pause-agents`,
+            // `pausa-cola`, `human-needed`) o fallo de lectura ⇒ nada en este tick
+            // (nunca se re-emite sin leer la ley). Delante del Gate 0, como
+            // `stalled`: es una lectura barata y su re-arm lo arbitra el gate.
+            try {
+              let LEY = null, CRITL = null;
+              for (const p of [`${process.env.GITHUB_WORKSPACE}/.cola-central/vendored/scripts/ley-gate.cjs`, `${process.env.GITHUB_WORKSPACE}/vendored/scripts/ley-gate.cjs`]) {
+                try { LEY = require(p); break; } catch (e) { /* siguiente ubicación */ }
+              }
+              for (const p of [`${process.env.GITHUB_WORKSPACE}/.cola-central/vendored/scripts/critica.cjs`, `${process.env.GITHUB_WORKSPACE}/scripts/critica.cjs`]) {
+                try { CRITL = require(p); break; } catch (e) { /* siguiente ubicación */ }
+              }
+              const { data: leyIss } = await github.rest.issues.listForRepo({ ...O, state: 'open', labels: 'ley-pendiente', per_page: 50 });
+              if (leyIss.some(it => !it.pull_request) && (!LEY || !CRITL)) core.warning('ley-pendiente: ley-gate.cjs o critica.cjs no disponibles — sin vuelta de la puerta de ley en este tick (AP-150).');
+              else for (const it of leyIss) {
+                if (it.pull_request) continue;
+                const nombres = (it.labels || []).map(l => l.name);
+                const hold = CRITL.HOLDS.filter(h => nombres.includes(h));
+                if (hold.length) { core.notice(`#${it.number}: ley-pendiente con hold (${hold.join(', ')}) — nada en este tick.`); continue; }
+                let ev, cs;
+                try {
+                  ev = await LEY.leyEvaluar({ github, owner: O.owner, repo: O.repo, issue: it, labels: nombres });
+                  cs = await github.paginate(github.rest.issues.listComments, { ...O, issue_number: it.number, per_page: 100 });
+                } catch (e) { core.warning(`#${it.number}: ley-pendiente, lectura fallida (${e.message}) — nada en este tick (AP-150).`); continue; }
+                if (!ev.arma) { core.info(`#${it.number}: ley-pendiente, la ley aún no recoge ${ev.faltan.join(', ')}.`); continue; }
+                const ret = CRITL.armRetenido(cs);
+                if (ret) {
+                  const res = await fetch(`https://api.github.com/repos/${O.owner}/${O.repo}/issues/${it.number}/comments`,
+                    { method: 'POST', headers: { Authorization: `Bearer ${process.env.ARM_PAT}`, Accept: 'application/vnd.github+json' },
+                      body: JSON.stringify({ body: `${LEY.textoReemisionLey(ret.origen)}\n${CAPA}` }) });
+                  if (!res.ok) { core.warning(`#${it.number}: re-emisión del arm fallida (HTTP ${res.status}); reintento en el próximo tick.`); continue; }
+                }
+                await github.rest.issues.removeLabel({ ...O, issue_number: it.number, name: 'ley-pendiente' }).catch(() => {});
+                core.notice(`#${it.number}: la ley ya recoge los ADR citados (${ev.motivo}) ⇒ ley-pendiente fuera${ret ? `, arm re-emitido (origen ${ret.origen})` : ', sin arm vigente que re-emitir'}.`);
+              }
+            } catch (e) { core.warning('puerta de ley (vuelta ley-pendiente): ' + e.message); }
             // AP-139 (central#408): gate por head (`gate-head.cjs`) para el belt
             // AP-024 y las ramas «LGTM no vigente por head nuevo» y «`lgtm` sin CI
             // en su head» del dispatcher. Sin módulo, AP-024 en modo previo. Se carga
@@ -1746,6 +1790,12 @@ jobs:
               // #3266, #3269: architect-resolve NULO).
               if (CRIT && CRIT.cedeAlCritic(issue.labels.map(l => l.name))) {
                 core.notice(`#${issue.number}: crítica en curso (arm retenido por el gate) — sin anomalía.`);
+                continue;
+              }
+              // AP-150: `ley-pendiente` ⇒ arm retenido por la puerta de ley; la vuelta
+              // es del bloque de delante del Gate 0, no de architect-resolve.
+              if (issue.labels.some(l => l.name === 'ley-pendiente')) {
+                core.notice(`#${issue.number}: ley-pendiente (arm retenido por la puerta de ley) — sin anomalía.`);
                 continue;
               }
 

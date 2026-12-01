@@ -506,6 +506,13 @@ jobs:
       # `copia-gate` de `vendored/scripts/critica.cjs` (este step corre antes del
       # checkout y no puede hacer `require`); `scripts/check-critica.mjs`
       # compara el texto y ejecuta el step contra el banco de casos.
+      # AP-150 (central#471): puerta de ley DETRÁS de cualquier pase de la
+      # crítica. Issue `cambia-calculo` + `ADR-NNN` ≥ `ley.desde` que la ley de
+      # la rama por defecto no recoge ⇒ `blocked`, `ley-pendiente` y comentario
+      # `ley-gate` + `arm-retenido` (en cada retención). Copia literal de
+      # `ley-gate-copia` de `vendored/scripts/ley-gate.cjs`; banco
+      # `scripts/check-ley-gate.mjs` + casos (k)–(m) de `check-critica.mjs`.
+      # Fallo de lectura ⇒ arma (fail-open). La vuelta la hace el Watchdog.
       - name: Check crítica previa al arm (issues only, AP-116)
         id: check_critica
         if: |
@@ -568,6 +575,108 @@ jobs:
               return r(false, enCurso ? 'critica-en-curso' : 'sin-critica');
             };
             // ── copia-gate:fin ──
+            // ── ley-gate-copia:inicio ── (copia LITERAL en `check_critica` de claude-code.yml; el banco compara el texto)
+            const LEY_LABEL = 'cambia-calculo';
+            const LEY_PENDIENTE = 'ley-pendiente';
+            const LEY_CONFIG = 'adr-lint.config.json';
+            const LEY_TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+            const LEY_GATE_RE = /^[ \t]*<!--\s*ley-gate:\s*([^>]*?)\s*-->[ \t]*$/m;
+            const LEY_RETENIDO_RE = /^[ \t]*<!--\s*arm-retenido:\s*([a-z][a-z-]*)\s*-->[ \t]*$/m;
+            // ADRs citados con NNN ≥ `desde`. `ADR-NNN·R·k` cuenta como ADR-NNN (el sufijo
+            // queda fuera del número). Deduplicados y ordenados.
+            const adrsCitados = (texto, desde) => [...new Set([...String(texto || '').matchAll(/ADR-0*(\d+)(?!\d)/g)]
+              .map((m) => Number(m[1])).filter((n) => n >= Number(desde)))].sort((a, b) => a - b);
+            // Texto de un tema sin la sección «Dudas abiertas» (de su encabezado al
+            // siguiente encabezado de nivel igual o mayor).
+            const leySinDudas = (texto) => {
+              const out = [];
+              let corte = 0;
+              for (const l of String(texto || '').split('\n')) {
+                const h = l.match(/^(#{1,6})\s+(.*)$/);
+                if (h && corte && h[1].length <= corte) corte = 0;
+                if (h && !corte && /dudas abiertas/i.test(h[2])) corte = h[1].length;
+                if (!corte) out.push(l);
+              }
+              return out.join('\n');
+            };
+            // `ficheros`: [{ nombre, texto }] con `nombre` relativo a `<ley.dir>`
+            // (`temas/x.md` o `derogaciones.md`).
+            const recogido = (n, ficheros) => {
+              const re = new RegExp(`ADR-0*${Number(n)}(?!\\d)`);
+              return (ficheros || []).some((f) => re.test(/(^|\/)derogaciones\.md$/.test(f.nombre) ? String(f.texto || '') : leySinDudas(f.texto)));
+            };
+            const decidir = ({ labels, cfgLey, citados, recogidos, prAbierto }) => {
+              if (!cfgLey) return { arma: true, faltan: [], motivo: 'sin-clave-ley' };
+              if (!(labels || []).includes(LEY_LABEL)) return { arma: true, faltan: [], motivo: 'sin-cambia-calculo' };
+              if (prAbierto) return { arma: true, faltan: [], motivo: 'pr-abierto' };
+              const ok = new Set((recogidos || []).map(Number));
+              const faltan = (citados || []).map(Number).filter((n) => !ok.has(n)).map((n) => `ADR-${n}`);
+              return { arma: faltan.length === 0, faltan, motivo: faltan.length ? 'ley-no-recoge' : 'ley-recoge' };
+            };
+            // Marcadores en líneas PROPIAS. `completo: false` (mismo conjunto que la última
+            // retención) ⇒ solo los dos marcadores, sin el párrafo.
+            const comentarioRetencion = (faltan, origen, completo = true) => [
+              ...(completo ? [`**claude-code · puerta de ley (ADR-373 D31)**: la ley no recoge ${faltan.join(', ')}; no se arma. Se re-arma solo cuando la ley de la rama por defecto lo recoja.`, ''] : []),
+              `<!-- ley-gate: ${faltan.join(',')} -->`,
+              `<!-- arm-retenido: ${origen || 'manual'} -->`,
+            ].join('\n');
+            const marcadoresDe = (texto) => {
+              const g = String(texto || '').match(LEY_GATE_RE);
+              const r = String(texto || '').match(LEY_RETENIDO_RE);
+              return { faltan: g ? g[1].split(/[\s,]+/).filter(Boolean) : null, origen: r ? r[1] : null };
+            };
+            // ¿Comentario completo? Solo si el último `ley-gate` de confianza tiene otro conjunto.
+            const leyTextoCompleto = (comentarios, faltan) => {
+              let ult = null;
+              for (const c of comentarios || []) {
+                if (!LEY_TRUSTED.has(c && c.author_association)) continue;
+                const m = marcadoresDe(c.body);
+                if (m.faltan) ult = m.faltan;
+              }
+              return !ult || [...ult].sort().join(' ') !== [...faltan].sort().join(' ');
+            };
+            // Lectura por la API de contenidos de la rama por defecto (sin `ref`). 404 ⇒
+            // null; cualquier otro fallo lanza (el llamante decide: el gate arma, el
+            // Watchdog no hace nada).
+            const leyLeer = async (github, owner, repo, path) => {
+              let data;
+              try { ({ data } = await github.rest.repos.getContent({ owner, repo, path })); }
+              catch (e) { if (e && e.status === 404) return null; throw e; }
+              if (Array.isArray(data)) return data;
+              if (!data || typeof data.content !== 'string' || (data.encoding && data.encoding !== 'base64')) throw new Error(`${path}: contenido no legible por la API (${data && data.encoding})`);
+              return Buffer.from(data.content, 'base64').toString('utf8');
+            };
+            // Clave `ley` del config de la base, o null si no hay config o clave. Config
+            // ilegible o clave mal formada ⇒ lanza.
+            const leyConfig = async (github, owner, repo) => {
+              const raw = await leyLeer(github, owner, repo, LEY_CONFIG);
+              if (raw == null) return null;
+              const ley = JSON.parse(raw).ley;
+              if (ley == null) return null;
+              if (typeof ley.dir !== 'string' || !ley.dir || !Number.isInteger(ley.desde)) throw new Error(`${LEY_CONFIG}: clave ley sin dir o desde válidos`);
+              return { dir: ley.dir.replace(/\/+$/, ''), desde: ley.desde };
+            };
+            // Evalúa la puerta sobre un issue (`{ number, title, body }`) y sus labels.
+            // Lee solo lo necesario: sin `cambia-calculo`, nada; sin clave, solo el config.
+            const leyEvaluar = async ({ github, owner, repo, issue, labels }) => {
+              if (!(labels || []).includes(LEY_LABEL)) return decidir({ labels, cfgLey: {} });
+              const cfgLey = await leyConfig(github, owner, repo);
+              if (!cfgLey) return decidir({ labels, cfgLey });
+              const prs = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
+              const prAbierto = prs.some((p) => String(p.head && p.head.ref).startsWith(`claude/issue-${issue.number}-`));
+              const citados = adrsCitados(`${issue.title || ''}\n${issue.body || ''}`, cfgLey.desde);
+              if (prAbierto || !citados.length) return decidir({ labels, cfgLey, citados, recogidos: [], prAbierto });
+              const lista = await leyLeer(github, owner, repo, `${cfgLey.dir}/temas`);
+              if (!Array.isArray(lista)) throw new Error(`${cfgLey.dir}/temas no es un directorio legible`);
+              const ficheros = [];
+              for (const f of lista.filter((x) => x.type === 'file' && /\.md$/.test(x.name))) {
+                ficheros.push({ nombre: `temas/${f.name}`, texto: await leyLeer(github, owner, repo, `${cfgLey.dir}/temas/${f.name}`) });
+              }
+              const der = await leyLeer(github, owner, repo, `${cfgLey.dir}/derogaciones.md`);
+              if (typeof der === 'string') ficheros.push({ nombre: 'derogaciones.md', texto: der });
+              return decidir({ labels, cfgLey, citados, recogidos: citados.filter((n) => recogido(n, ficheros)), prAbierto });
+            };
+            // ── ley-gate-copia:fin ──
             // AP-128 (central#359): exenciones y origen por la copia de arriba.
             // Orden: `critica:lgtm`; auditoría (rectificación AP-116,
             // finplan#2938); `critica-na`; correctivo del Auditor (label +
@@ -579,7 +688,35 @@ jobs:
             // `critica:hallazgos` y armó sin ronda 2).
             const armBody = String(context.payload.comment?.body || '');
             const ex = exencionGate(labels, armBody, issue.body || '');
-            if (ex.exento) { core.notice(`gate de crítica: exento (${ex.motivo}).`); core.setOutput('blocked', 'false'); return; }
+            if (ex.exento) {
+              core.notice(`gate de crítica: exento (${ex.motivo}).`);
+              // AP-150 (central#471): puerta de ley DETRÁS de cualquier pase de la
+              // crítica (sea cual sea el motivo de la exención). Copia literal de
+              // `ley-gate.cjs` arriba. Fallo de lectura ⇒ arma (fail-open).
+              let ley = null;
+              try { ley = await leyEvaluar({ github, owner, repo, issue, labels }); }
+              catch (e) { core.warning(`puerta de ley: lectura fallida (${e.message}) — fail-open, se arma (AP-150).`); }
+              if (ley && !ley.arma) {
+                try {
+                  let cs = [];
+                  try { cs = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: issue.number, per_page: 100 }); }
+                  catch (e) { core.warning(`puerta de ley: comentarios ilegibles (${e.message}); texto completo.`); }
+                  if (!labels.includes(LEY_PENDIENTE)) await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [LEY_PENDIENTE] });
+                  // En CADA retención, su `arm-retenido` (el último siempre va detrás
+                  // del último arm retenido); la deduplicación es solo del texto.
+                  await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
+                    body: comentarioRetencion(ley.faltan, ex.origen, leyTextoCompleto(cs, ley.faltan)) });
+                  core.notice(`puerta de ley: la ley no recoge ${ley.faltan.join(', ')} — no se arma (${LEY_PENDIENTE}).`);
+                  core.setOutput('blocked', 'true'); return;
+                } catch (e) {
+                  core.warning(`puerta de ley: no pude retener (${e.message}) — fail-open, se arma (AP-150).`);
+                }
+              }
+              if (labels.includes(LEY_PENDIENTE)) {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: LEY_PENDIENTE }).catch(() => {});
+              }
+              core.setOutput('blocked', 'false'); return;
+            }
             const yaPendiente = labels.includes('critica:pendiente');
             const conHallazgos = labels.includes('critica:hallazgos');
             const retenido = `<!-- arm-retenido: ${ex.origen} -->`;
