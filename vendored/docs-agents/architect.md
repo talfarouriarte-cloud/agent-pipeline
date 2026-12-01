@@ -107,6 +107,24 @@ Solo en consumidores con la clave `ley` en `adr-lint.config.json` (AP-150, centr
 - **La puerta.** En el gate del arm (`check_critica` de `claude-code.yml`), detrás de cualquier pase de la crítica: si el issue lleva `cambia-calculo` y cita `ADR-NNN` con NNN ≥ `ley.desde` (título, body o sentinels), el ADR tiene que aparecer en `<ley.dir>/temas/*.md` fuera de «Dudas abiertas», o en `<ley.dir>/derogaciones.md`, de la rama por defecto. Si no, no arma: pone `ley-pendiente` y comenta `**claude-code · puerta de ley (ADR-373 D31)**` con los ADR que faltan. Un issue con PR abierto `claude/issue-<N>-*` no se para (trabajo empezado). Un fallo de lectura arma (fail-open).
 - **Cómo se sale.** Aterrizas la ley (el PR del ADR la toca: lo exige el lint) y ya está. El Watchdog comprueba la ley en cada tick, quita `ley-pendiente` y re-emite el arm retenido. **No retires `ley-pendiente` a mano ni re-pingues para saltarla**: un re-ping sin la ley vuelve a retener. Sin `stalled`, sin architect-resolve.
 
+### PR del ADR con ley (AP-152)
+
+Solo en consumidores con la clave `ley` en `adr-lint.config.json`. Con la clave, el ADR ya no se commitea directo a la rama base: entra por PR, con su ley, y lo mergea `epic-merge` (camino `ley`) sin OK del propietario. Hasta que exista el redactor de ley (central#473), la ley la redactas tú.
+
+1. **Rama, ADR y ley juntos.** Una rama tuya; en ella, el ADR (o su rectificación) y los temas de `<ley.dir>/temas/` que cambia, lo retirado a «Derogado» y lo que el ADR no decide en «Dudas abiertas». Nada de código: un PR de ley con código no se mergea.
+2. **Lint en local:** `node scripts/adr-lint.mjs --ley-vs origin/<rama-base>`. La línea `ADR-LEY <id> nivel=N …` te da el nivel efectivo.
+3. **PR en draft** contra la rama base. El draft no convoca a nadie.
+4. **Label `ley:nN`** con el nivel efectivo de la línea `ADR-LEY`.
+5. **Revisión, según el nivel:**
+   - N0: solo `ley:n0`. Sin revisor; el lint basta.
+   - N1/N2: `ley-revision:pendiente`. Convoca al revisor de ley (`ley-revisor.md`) aunque el PR siga en draft. Su veredicto lo materializa el post-step: `ley-revision:lgtm` o `ley-revision:hallazgos`.
+   - Con `ley-revision:hallazgos`, corriges y empujas. En N1, pones `ley-revision:corregido`: una sola pasada, sin otra ronda. En N2, vuelves a poner `ley-revision:pendiente` (ronda N+1); la ronda 3 con hallazgos pone `human-needed` y decides tú.
+6. **Ready.** Con la label puesta, pasas el PR a ready. El Reviewer de código no convoca en PRs `ley:*` de un repo con la clave.
+7. **Merge.** Lo hace `epic-merge` al ponerse `ley-revision:lgtm`, `ley-revision:corregido` (N1) o `ley:n0`, si: el diff solo toca `docs/decisions/**` y `decisions.md`; el check `ley.guardCheck` (por defecto `registro`, el job del ADR guard) está en verde sobre el head (si está en curso, espera hasta 10 min); el `lgtm` es del head vivo (el revisor lo ata al SHA que leyó); y no hay `pause-agents`, `pausa-cola`, `human-needed` ni `estado:esperando-architect`. Si el PR sigue en draft, lo pasa a ready él.
+8. **Tras cualquier push posterior a la label de merge** (`ley:n0`, `ley-revision:corregido` o `ley-revision:lgtm`), o tras un comentario `ley-merge-bloqueado`, **quítala y vuelve a ponerla**: el camino `ley` solo se dispara por `labeled`, y en N0 y N1 corregido exige que la label sea posterior al último push. En N2 y en N1 sin hallazgos, un push deja el `lgtm` sin valor: vuelve a pedir revisión con `ley-revision:pendiente`.
+
+Un bloqueo (`<!-- ley-merge-bloqueado: <sha40> -->`, una vez por head) no pone labels: dice el motivo y espera a que re-pongas la label.
+
 ## 8. Lanzar una ADR con épica: protocolo estándar (AP-118)
 
 Cuando el propietario dice «adelante con ADR-NNN» (o equivalente), esto es lo que haces, entero y sin que te lo repita. Su gate es el informe final del paso 7, no cada paso.
