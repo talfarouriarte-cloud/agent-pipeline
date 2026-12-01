@@ -2404,6 +2404,67 @@ jobs:
             gh pr create --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base "$BASE" --title "$TITLE" --body "$FULLBODY"
           fi
 
+      # ── Marcador related-tests heredado por estado (AP-158, central#448) ──────
+      # El marcador del head (AP-148) solo lo producía el Creator con (b′) tras
+      # su último push; si empujaba nits/docs y cerraba sin re-ejecutarlo, el
+      # Reviewer gastaba una ronda REVIEW cuyo único 🔴 era «re-ejecuta
+      # related-tests» y otra sesión de Creator (aud. asesoramiento#3750…#4360).
+      # Tras la sesión (y tras el push residual, que puede mover el head) y ANTES
+      # de todo paso que convoque al Reviewer (open-review-failsafe, Auto-label,
+      # Re-review por estado), si el PR está `ready`, el head cambió en la sesión
+      # y el comentario `related-tests` no lleva el SHA del head, ejecuta
+      # `scripts/related-tests.mjs --solo-heredar`: hereda el marcador si el diff
+      # desde el último marcador es inerte y, si no, no hace nada. NO ejecuta
+      # tests: el reusable no instala las dependencias del consumidor y sin ellas
+      # el script publicaría un `rojo` falso (`MODULE_NOT_FOUND`, asesoramiento
+      # #4064/#4081/#4087). Un push que toca código sigue necesitando (b′).
+      # Token del job: su PATCH del comentario no dispara workflows. Fail-open:
+      # cualquier fallo es `core.warning` y el job sigue como antes.
+      # Banco: `scripts/check-related-tests.mjs` (costura del post-step).
+      - name: Marcador related-tests heredado por estado (AP-158)
+        id: rt_herencia
+        if: |
+          always()
+          && steps.preflight.outputs.dead != 'true'
+          && steps.creator.outcome != 'skipped'
+          && steps.pr_head_before.outputs.sha != ''
+          && steps.ley_ruta.outputs.ley != 'true'
+          && steps.rescate.outputs.wip != 'true'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          HEAD_BEFORE: ${{ steps.pr_head_before.outputs.sha }}
+          RT_TOKEN: ${{ github.token }}
+        with:
+          script: |
+            const fs = require('fs');
+            const cp = require('child_process');
+            const { owner, repo } = context.repo;
+            const n = context.payload.issue?.number ?? context.payload.pull_request?.number;
+            const WS = process.env.GITHUB_WORKSPACE || process.cwd();
+            try {
+              if (!fs.existsSync(`${WS}/.claude/related-tests.json`)) { core.info('AP-158: sin .claude/related-tests.json — nada.'); return; }
+              const SCRIPT = `${WS}/scripts/related-tests.mjs`;
+              if (!fs.existsSync(SCRIPT)) { core.warning('AP-158: scripts/related-tests.mjs no injertado — sin herencia.'); return; }
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+              if (pr.state !== 'open' || pr.draft) { core.info(`AP-158: PR #${n} no está abierto y ready — nada.`); return; }
+              if (pr.head.sha === process.env.HEAD_BEFORE) { core.info('AP-158: sin push en la sesión — nada.'); return; }
+              const local = cp.execFileSync('git', ['rev-parse', 'HEAD'], { cwd: WS, encoding: 'utf8' }).trim();
+              if (local !== pr.head.sha) { core.warning(`AP-158: HEAD local ${local.slice(0, 12)} ≠ head del PR ${pr.head.sha.slice(0, 12)} — sin herencia.`); return; }
+              const cs = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: n, per_page: 100 });
+              const rt = cs.find(c => String(c.body ?? '').trimStart().startsWith('<!-- related-tests'));
+              if (rt && String(rt.body).includes(`<!-- related-tests: ${pr.head.sha} `)) { core.info('AP-158: el marcador ya es del head — nada.'); return; }
+              const r = cp.spawnSync('node', [SCRIPT, '--solo-heredar', '--pr', String(n), '--base', pr.base.ref], {
+                cwd: WS, encoding: 'utf8', timeout: 5 * 60 * 1000,
+                env: { ...process.env, GH_TOKEN: process.env.RT_TOKEN, GH_REPO: `${owner}/${repo}` },
+              });
+              core.info(`${r.stdout || ''}${r.stderr || ''}`.trim());
+              if (r.status !== 0) core.warning(`AP-158: related-tests --solo-heredar salió con ${r.status ?? r.signal ?? r.error?.message} — se sigue.`);
+              else if (/^<!-- related-tests: /m.test(r.stdout || '')) core.notice(`AP-158: marcador related-tests heredado en el head ${pr.head.sha.slice(0, 12)} (diff inerte).`);
+            } catch (e) {
+              core.warning(`AP-158: herencia del marcador no evaluable (${e.message}) — se sigue.`);
+            }
+
       # Firma de FLOTA CAÍDA (AP-091, central#212): materializa la clase de la
       # sesión LLM (muerte instantánea / viva) como la conclusión de UNO de los
       # dos steps-marcador de abajo. El `detect` del Watchdog los lee por API

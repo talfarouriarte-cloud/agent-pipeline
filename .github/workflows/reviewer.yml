@@ -467,10 +467,87 @@ jobs:
       # confiado al mandato. Dos rondas NITS consecutivas aplicadas (commits
       # posteriores al último veredicto) ⇒ LGTM determinista, sesión omitida.
       # Un REVIEW intermedio resetea la cuenta (los 🔴 sí re-litigan).
+      # ── Precondiciones del LGTM del cap NITS (AP-158, central#448) ─────────
+      # El cap de AP-053 emitía su LGTM sin mirar el marcador `related-tests`
+      # del head ni el CI (asesoramiento#3775: LGTM con el CI del head en rojo;
+      # #3773, #4120, #4146, #4163: sin marcador del head). Exige ahora lo mismo
+      # que el LGTM del agente. Step propio con el token DEL JOB (`checks` y
+      # `statuses: read`, AP-137): `nitscap` corre con el PAT fino, que no lee
+      # Checks, y antes del checkout y del graft. `ok=true` solo si:
+      #  - el head real (`pulls.get`) es el del payload;
+      #  - con `.claude/related-tests.json` en la base, el comentario
+      #    `related-tests` lleva ese head en `verde`, en `tiempo-agotado` sin
+      #    `diff-incompleto` o en `sin-config`;
+      #  - `hayCiRojo` es falso: copia LITERAL de la sección `copia-nitscap` de
+      #    `vendored/scripts/ci-head.cjs` (aquí no hay `require` del módulo);
+      #  - todo se pudo leer. Cualquier fallo ⇒ `ok=false` y sesión normal.
+      # Banco: `scripts/check-nitscap.mjs`.
+      - name: Precondiciones del cap NITS (AP-158)
+        id: nitscap_pre
+        if: steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { owner, repo } = context.repo;
+            const n = context.payload.pull_request.number;
+            const fija = (ok, motivo) => { core.setOutput('ok', ok ? 'true' : 'false'); core.setOutput('motivo', motivo); core.info(`AP-158 · cap NITS: ok=${ok} — ${motivo}`); };
+            // Mismo marcador que `MARCA_RE` de vendored/scripts/related-tests.mjs (el banco compara).
+            const MARCA_RE = /^<!-- related-tests: ([0-9a-f]{40}) (verde|rojo|tiempo-agotado|sin-config) ejecutados=(\d+) declarados=(\d+)( tope-superado-por-diff)?( diff-incompleto)? -->$/m;
+            // ── copia-nitscap:inicio ── (copia LITERAL en `nitscap_pre` de reviewer.yml; el banco compara el texto)
+            const JOBS_PIPELINE = new Set(['claude', 'Crítica del issue', 'epic-merge', 'Process review', 'Reviewer', 'Revisor de ley', 'detect', 'architect', 'detect-failure-belt', 'Métricas de la suite', 'Suite steward']);
+            const CONTEXTOS_PIPELINE = new Set(['epic-merge / gate', 'watchdog / turno']);
+            const esDelPipeline = (nombre) => {
+              const m = /^call \/ (.+)$/.exec(String(nombre || ''));
+              return !!m && JOBS_PIPELINE.has(m[1]);
+            };
+            const CONCLUSIONES_ROJAS = new Set(['failure', 'timed_out', 'startup_failure']);
+            const ESTADOS_ROJOS = new Set(['failure', 'error']);
+            function hayCiRojo(checkRuns, statuses) {
+              const runRojo = (checkRuns || []).some(r => !esDelPipeline(r.name) && r.status === 'completed' && CONCLUSIONES_ROJAS.has(r.conclusion));
+              // Último `state` por contexto: el de `updated_at` (o `created_at`) mayor; a
+              // igualdad, el primero (la API los da del más nuevo al más viejo).
+              const ultimo = new Map();
+              for (const s of statuses || []) {
+                if (CONTEXTOS_PIPELINE.has(s.context)) continue;
+                const t = Date.parse(s.updated_at || s.created_at || '') || 0;
+                const prev = ultimo.get(s.context);
+                if (!prev || t > prev.t) ultimo.set(s.context, { t, state: s.state });
+              }
+              return runRojo || [...ultimo.values()].some(u => ESTADOS_ROJOS.has(u.state));
+            }
+            // ── copia-nitscap:fin ──
+            try {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+              const head = pr.head.sha;
+              if (head !== context.payload.pull_request.head.sha) return fija(false, `head real ${head.slice(0, 12)} ≠ head del evento ${String(context.payload.pull_request.head.sha).slice(0, 12)}`);
+              let conConfig = true;
+              try { await github.rest.repos.getContent({ owner, repo, path: '.claude/related-tests.json', ref: pr.base.ref }); }
+              catch (e) { if (e.status === 404) conConfig = false; else throw e; }
+              if (conConfig) {
+                const cs = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: n, per_page: 100 });
+                const rt = cs.find(c => String(c.body ?? '').trimStart().startsWith('<!-- related-tests'));
+                const m = MARCA_RE.exec(String(rt?.body ?? ''));
+                if (!m || m[1] !== head) return fija(false, `sin marcador related-tests del head ${head.slice(0, 12)}${m ? ` (es de ${m[1].slice(0, 12)})` : ''}`);
+                if (!(m[2] === 'verde' || m[2] === 'sin-config' || (m[2] === 'tiempo-agotado' && !m[6]))) return fija(false, `marcador related-tests del head en \`${m[2]}${m[6] || ''}\``);
+              }
+              const runs = await github.paginate(github.rest.checks.listForRef, { owner, repo, ref: head, per_page: 100 });
+              const { data: comb } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: head, per_page: 100 });
+              if (hayCiRojo(runs, comb.statuses)) return fija(false, `CI completado en rojo sobre el head ${head.slice(0, 12)}`);
+              return fija(true, `head ${head.slice(0, 12)}${conConfig ? ' con marcador related-tests válido' : ' (sin config related-tests)'} y sin CI en rojo`);
+            } catch (e) {
+              return fija(false, `lectura fallida (${e.status || 'sin-status'} ${e.message})`);
+            }
+
       - name: Cap de convergencia NITS (AP-053) — LGTM determinista tras 2 NITS aplicadas
         id: nitscap
         if: steps.gate.outputs.run == 'true'
         uses: actions/github-script@v7
+        env:
+          # AP-158: precondiciones del step anterior; vacío (step caído) ⇒ no hay LGTM.
+          PRE_OK: ${{ steps.nitscap_pre.outputs.ok }}
+          PRE_MOTIVO: ${{ steps.nitscap_pre.outputs.motivo }}
         with:
           github-token: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
           script: |
@@ -502,6 +579,12 @@ jobs:
               if (headDate <= lastV) { core.setOutput('skip', 'false'); return; }
             } catch (e) {
               core.warning('nits-cap: vigencia no verificable (' + e.message + '); sesión normal.');
+              core.setOutput('skip', 'false'); return;
+            }
+            // AP-158: el LGTM determinista exige lo mismo que el del agente
+            // (marcador related-tests del head válido y ningún CI en rojo).
+            if (process.env.PRE_OK !== 'true') {
+              core.notice('AP-158: cap NITS alcanzado sin LGTM determinista — ' + (process.env.PRE_MOTIVO || 'precondiciones no evaluadas') + '; sesión normal del Reviewer.');
               core.setOutput('skip', 'false'); return;
             }
             await github.rest.issues.createComment({
