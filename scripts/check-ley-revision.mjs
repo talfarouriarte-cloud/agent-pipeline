@@ -256,11 +256,13 @@ function mundo({ labels, comments = [], ficheros = DOCS, eventos, jobs, cfg = CF
   };
   return w;
 }
-async function correr(w, trigger) {
+// La rama por defecto sale del payload (`develop`); el input queda en `main`, como
+// en el stub, para probar que no decide (nit 🟡 1 del Reviewer).
+async function correr(w, trigger, ramaDefecto = 'develop') {
   await epicMerge({ github: w.github, context: { repo: { owner: 'o', repo: 'r' }, runId: 1, eventName: 'pull_request',
-    payload: { action: 'labeled', label: { name: trigger }, pull_request: w.pr() } }, core: { notice() {}, info() {}, warning() {}, setFailed() {} } },
+    payload: { action: 'labeled', label: { name: trigger }, pull_request: w.pr(), repository: { default_branch: ramaDefecto } } }, core: { notice() {}, info() {}, warning() {}, setFailed() {} } },
   { env: { GITHUB_WORKSPACE: WSE, IN_AUTOMERGE: 'true', IN_EPIC_LABEL: 'epica', IN_CI_WORKFLOW_NAME: 'CI', STATUS_TOKEN: 'job', IN_LOOSE_AUDIT: 'false',
-    IN_PARTIAL_ROUND_CAP: '3', IN_PARTIAL_LIFETIME_CAP: '6', IN_DEFAULT_BRANCH: 'develop' }, globales: { fetch: async () => ({ ok: true, status: 201, json: async () => ({}) }) } });
+    IN_PARTIAL_ROUND_CAP: '3', IN_PARTIAL_LIFETIME_CAP: '6', IN_DEFAULT_BRANCH: 'main' }, globales: { fetch: async () => ({ ok: true, status: 201, json: async () => ({}) }) } });
 }
 const GUARD_OK = [{ name: 'registro', status: 'completed', conclusion: 'success', started_at: T(-1) }];
 {
@@ -301,6 +303,9 @@ const GUARD_OK = [{ name: 'registro', status: 'completed', conclusion: 'success'
   const w4 = mundo({ labels: ['ley:n0'], eventos: [pushEn(-10), labelEn('ley:n0', 1)], jobs: GUARD_OK, runAt: T(3) });
   await correr(w4, 'ley:n0');
   check(w4.merges.length === 0 && w4.comentarios.some((c) => /anterior al último push/.test(c.body)), '(z) step real: el primer run del head es posterior a la label ⇒ no mergea');
+  const w5 = mundo({ labels: ['ley:n0'], eventos: [pushEn(-10), labelEn('ley:n0', 1)], jobs: GUARD_OK });
+  await correr(w5, 'ley:n0', 'main');
+  check(w5.merges.length === 0 && w5.comentarios.some((c) => /no es la rama por defecto `main`/.test(c.body)), '(z) step real: con clave ley y PR contra otra rama que la por defecto del repo ⇒ no mergea y deja diag (no sale mudo)');
 }
 const disp = emSrc.match(/function esDisparadorLey\(nombre\) \{ return \[([^\]]+)\]/);
 check(!!disp && disp[1].replace(/['\s]/g, '').split(',').sort().join() === [...LR.DISPARADORES_MERGE].sort().join(), 'costura: los disparadores del step son los del módulo');
