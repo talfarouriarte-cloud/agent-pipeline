@@ -31,11 +31,35 @@
 // Volumen recreado (central#336, AP-111): en `layout: "dir"` es rojo que exista
 // en el árbol un fichero de los `volumes` configurados o cualquier
 // `docs/decisions/decisions-<rango>.md`: lo que se escriba ahí queda fuera del registro.
+// Ley por temas (central#469, AP-151; origen asesoramiento ADR-373 D31 y decisión
+// del propietario del 2026-11-30: un ADR entra junto con la ley que lo recoge).
+// Clave opcional `ley: { dir, desde, temasNivel2?, guardCheck? }`, solo con
+// `layout: "dir"` (otro layout o clave mal formada ⇒ exit 2, en los dos caminos).
+// Sin la clave, la salida es la de siempre. Con ella, en la ruta por defecto:
+//  · estáticas, para cada ADR-NNN.md con NNN ≥ desde: (L1) `**Nivel de ley:** 0|1|2`
+//    entre la cabecera de la ADR y su primer subencabezado; (L2) apartado
+//    `## Qué retira, sustituye o modifica` con tabla (cero filas vale). Una
+//    rectificación puede llevar línea y tabla (`####`) propias; sin línea hereda
+//    el nivel de la ADR, sin tabla cuenta como vacía.
+//  · de diff (`git diff <ref>..HEAD`, commits, nunca el working tree). Ref por
+//    este orden: `--ley-vs <ref>` (ilegible ⇒ exit 2); `GITHUB_EVENT_NAME=pull_request`
+//    + `GITHUB_BASE_REF` ⇒ merge-base con `origin/<base>` (ilegible ⇒ exit 2);
+//    `push` ⇒ `before` de `GITHUB_EVENT_PATH` (`0000…` o fuera del clon ⇒ sin ref);
+//    si no, sin ref (`ADR-LEY sin ref base: solo reglas estáticas`). Unidad = bloque
+//    nuevo con NNN ≥ desde (la ADR si su fichero es nuevo, cada `·R·k` nueva).
+//    (L3) unidades sin tocar `<dir>/temas/` ni `<dir>/derogaciones.md` ⇒ rojo.
+//    (L4) calculado = 2 por «tabla con filas» (de la unidad), «dos temas» o
+//    «tema <nombre>» (temasNivel2); 1 por «viñeta cambiada en <tema>.md»; si no 0.
+//    El motivo es el primero que da el máximo, en ese orden. Declarado < calculado ⇒ rojo.
+//    (L5) una línea por unidad, también en verde, en stdout (contrato de los
+//    vehículos 31/32; no cambiar sin cambiarlos): `ADR-LEY <id> nivel=<max> declarado=<D> calculado=<C>`
+//    (D = `?` si la unidad no declara: ya es rojo L1).
 // Todo lo anterior carga `./adr-registro.mjs` (servido por el graft junto a este
 // fichero); la ruta de siempre (volúmenes, sin --ids-vs) no lo necesita.
-// Uso: node scripts/adr-lint.mjs [--ids-vs <ref> | --append-only-vs <ref>]   (verde: exit 0; rojo: exit 1 + listado; error: exit 2)
+// Uso: node scripts/adr-lint.mjs [--ids-vs <ref> | --append-only-vs <ref> | --ley-vs <ref>]   (verde: exit 0; rojo: exit 1 + listado; error: exit 2)
 import { readFileSync, readdirSync, existsSync } from 'fs';
 import { execFileSync } from 'child_process';
+import { basename, posix } from 'path';
 
 // Parametrización por repo (2026-07-11, alta de what-money-cant-buy):
 // adr-lint.config.json opcional en la raíz. Sin config, defaults = valores
@@ -60,6 +84,18 @@ if (!Array.isArray(DUP_RAW) || !DUP_RAW.every(n => Number.isInteger(n) && n > 0)
   process.exit(2);
 }
 const DUP_H = new Set(DUP_RAW);
+// Clave `ley` (AP-151): mismo predicado y texto que leyError de adr-registro,
+// repetido aquí por la misma razón que duplicadosHeredados.
+if (cfg.ley !== undefined) {
+  const ley = cfg.ley, layout = cfg.layout ?? 'volumes', m = s => `adr-lint.config.json: ley${s}`;
+  const e = ley === null || typeof ley !== 'object' || Array.isArray(ley) ? m(` ${JSON.stringify(ley)} no es un objeto { dir, desde, temasNivel2?, guardCheck? }`)
+    : typeof ley.dir !== 'string' || !ley.dir.trim() ? m(`.dir ${JSON.stringify(ley.dir)} no es una ruta (cadena)`)
+    : !Number.isInteger(ley.desde) || ley.desde <= 0 ? m(`.desde ${JSON.stringify(ley.desde)} no es un número de ADR (entero > 0)`)
+    : ley.temasNivel2 !== undefined && (!Array.isArray(ley.temasNivel2) || !ley.temasNivel2.every(p => typeof p === 'string' && p)) ? m(`.temasNivel2 ${JSON.stringify(ley.temasNivel2)} no es una lista de patrones de tema`)
+    : ley.guardCheck !== undefined && typeof ley.guardCheck !== 'string' ? m(`.guardCheck ${JSON.stringify(ley.guardCheck)} no es una cadena`)
+    : layout !== 'dir' ? `adr-lint.config.json: la ley exige layout dir (la config declara «${layout}»)` : null;
+  if (e) { console.error(`ADR-LINT ERROR: ${e}`); process.exit(2); }
+}
 
 // Patrones de cabecera de ADR (`adrHeader`, lista de regex con grupo `adr`).
 // El default es el literal de siempre: sin config nueva, mismo comportamiento.
@@ -74,6 +110,7 @@ const EXTRA = cfg.extraSources ?? ['spec.md', 'docs/conventions.md'];
 const ANCHOR = /[\w./-]+\.[A-Za-z0-9]+:\d+(?:-\d+)?/;
 
 const argv = process.argv.slice(2);
+if (argv.includes('--ley-vs') && cfg.ley === undefined) { console.error('ADR-LINT ERROR: --ley-vs exige la clave «ley» en adr-lint.config.json'); process.exit(2); }
 if (argv.includes('--ids-vs')) await idsVs(argv[argv.indexOf('--ids-vs') + 1]);
 if (argv.includes('--append-only-vs')) await appendOnlyVs(argv[argv.indexOf('--append-only-vs') + 1]);
 if ((cfg.layout ?? 'volumes') !== 'volumes') await lintDir();
@@ -251,9 +288,81 @@ async function lintDir() {
   const numOf = p => +p.match(/ADR-(\d+)\.md$/)[1];
   rulesFrom2(files.map(f => ({ num: numOf(f.path), block: f.text })), corpusD,
     P.blocks.map(b => ({ num: numOf(b.path), block: b.headerRaw + R.bodyText(b) })));
+  if (c.ley) leyRules(R, c, P);
   if (errs.length) { console.error('ADR-LINT ROJO:\n' + errs.map(e => ' - ' + e).join('\n')); process.exit(1); }
   console.log(`ADR-LINT verde (layout dir: ${files.length} ficheros, ${P.rects.length} rectificaciones en ${c.dir}, reglas estrictas desde ADR-${STRICT_FROM}).`);
   process.exit(0);
+}
+
+// ── ley por temas (central#469, AP-151): L1–L5, ver cabecera ──
+// Las estáticas leen el árbol; las de diff, los commits (`git show HEAD:`).
+function leyRules(R, c, P) {
+  const L = c.ley, ld = posix.normalize(L.dir).replace(/\/+$/, ''), ad = posix.normalize(c.dir).replace(/\/+$/, '');
+  const numOf = p => +p.match(/ADR-(\d+)\.md$/)[1];
+  const idOf = (b, n) => b.tipo === 'adr' ? `ADR-${R.pad(n)}` : `ADR-${R.pad(n)}·R·${b.k}`;
+  for (const b of P.blocks) {
+    const n = numOf(b.path);
+    if (n < L.desde) continue;
+    const id = idOf(b, n), nv = R.nivelLey(b), tb = R.tablaLey(b);
+    if (nv?.mal != null) errs.push(`${b.path}:${b.line}: [L1] ${id}: «**Nivel de ley:** ${nv.mal}» no es 0, 1 ni 2`);
+    else if (!nv && b.tipo === 'adr') errs.push(`${b.path}:${b.line}: [L1] ${id} sin línea «**Nivel de ley:** 0|1|2» entre su cabecera y su primer subencabezado`);
+    if (tb?.filas === null) errs.push(`${b.path}:${b.line}: [L2] ${id}: apartado «Qué retira, sustituye o modifica» sin tabla markdown (cabecera + separador)`);
+    else if (!tb && b.tipo === 'adr') errs.push(`${b.path}:${b.line}: [L2] ${id} sin apartado «## Qué retira, sustituye o modifica» con tabla (vacía se permite)`);
+  }
+  const git = a => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+  const die = m => { console.error(`ADR-LINT ley ERROR: ${m}`); process.exit(2); };
+  const commit = r => { try { return git(['rev-parse', '--verify', '--quiet', `${r}^{commit}`]).trim() || null; } catch { return null; } };
+  let ref = null;
+  const i = argv.indexOf('--ley-vs'), ev = process.env.GITHUB_EVENT_NAME;
+  if (i >= 0) {
+    const r = argv[i + 1];
+    if (!r || r.startsWith('--')) die('falta <ref> (uso: adr-lint.mjs --ley-vs <ref>)');
+    ref = commit(r) ?? die(`<ref> «${r}» ilegible (no resuelve a un commit)`);
+  } else if (ev === 'pull_request' && process.env.GITHUB_BASE_REF) {
+    const b = process.env.GITHUB_BASE_REF;
+    try { ref = git(['merge-base', `origin/${b}`, 'HEAD']).trim(); } catch (e) { die(`merge-base de origin/${b} y HEAD ilegible (pull_request): ${String(e.stderr || e.message).trim()}`); }
+  } else if (ev === 'push') {
+    let before;
+    try { before = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).before; } catch {}
+    // `0000…` (rama nueva) o fuera del clon (push forzado): sin ref, nunca exit 2.
+    if (typeof before === 'string' && !/^0+$/.test(before) && !before.startsWith('-')) ref = commit(before);
+  }
+  if (!ref) { console.log('ADR-LEY sin ref base: solo reglas estáticas'); return; }
+  let ch;
+  try {
+    const z = git(['diff', '--name-status', '--no-renames', '-z', ref, 'HEAD']).split('\0');
+    ch = [];
+    for (let k = 0; k + 1 < z.length; k += 2) if (z[k]) ch.push({ st: z[k], path: z[k + 1] });
+  } catch (e) { die(`no se puede leer el diff ${ref}..HEAD: ${String(e.stderr || e.message).trim()}`); }
+  const at = (rev, p) => { try { return git(['show', `${rev}:${p}`]); } catch { return ''; } };
+  const temas = ch.filter(x => x.path.startsWith(ld + '/temas/')).map(x => x.path).sort();
+  const toca = temas.length > 0 || ch.some(x => x.path === ld + '/derogaciones.md');
+  const nombre = p => basename(p).replace(/\.md$/, '');
+  const n2 = temas.map(nombre).find(t => L.temasNivel2.some(g => R.casaTema(g, t)));
+  const vin = temas.filter(p => p.endsWith('.md')).find(p => JSON.stringify(R.vinetasLey(at(ref, p))) !== JSON.stringify(R.vinetasLey(at('HEAD', p))));
+  const unidades = [];
+  for (const x of ch) {
+    if (x.st === 'D' || posix.dirname(x.path) !== ad || !/^ADR-\d+\.md$/.test(basename(x.path))) continue;
+    const n = numOf(x.path);
+    if (n < L.desde) continue;
+    const head = R.parseFiles([{ path: x.path, text: at('HEAD', x.path) }], c);
+    const prev = x.st === 'A' ? null : R.parseFiles([{ path: x.path, text: at(ref, x.path) }], c);
+    const viejas = new Set((prev?.rects ?? []).map(r => r.k));
+    const adrB = head.adrs.find(a => a.n === n), declAdr = adrB ? R.nivelLey(adrB)?.valor : undefined;
+    for (const b of head.blocks) {
+      if (b.tipo === 'adr' ? (prev || b !== adrB) : viejas.has(b.k)) continue;
+      const propio = b.tipo === 'rect' ? R.nivelLey(b) : null;
+      unidades.push({ id: idOf(b, n), path: x.path, decl: propio ? propio.valor : declAdr, filas: R.tablaLey(b)?.filas ?? 0 });
+    }
+  }
+  for (const u of unidades) {
+    const [calc, motivo] = u.filas > 0 ? [2, 'tabla con filas'] : temas.length > 1 ? [2, 'dos temas'] : n2 ? [2, `tema ${n2}`]
+      : vin ? [1, `viñeta cambiada en ${basename(vin)}`] : [0, ''];
+    const d = u.decl ?? null;
+    console.log(`ADR-LEY ${u.id} nivel=${Math.max(d ?? 0, calc)} declarado=${d ?? '?'} calculado=${calc}`);
+    if (!toca) errs.push(`${u.path}: [L3] ${u.id} entra sin la ley que lo recoge (el diff no toca ${ld}/temas/ ni ${ld}/derogaciones.md)`);
+    if (d != null && d < calc) errs.push(`${u.path}: [L4] ${u.id} declara nivel ${d}; corresponde ${calc} (${motivo})`);
+  }
 }
 
 // ── --ids-vs <ref>: ningún identificador del registro se pierde ──

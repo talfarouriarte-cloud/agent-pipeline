@@ -32,6 +32,11 @@
 // Quinta parte (central#336, AP-111): (336·a) volumen recreado en `dir` ⇒ rojo;
 // (336·b) en volúmenes, sin cambios; (336·c) «citada en» de adr-index;
 // (336·d) wmcb `main`: salida idéntica (casos v/h y 336·b).
+//
+// Sexta parte (central#469, AP-151): ley por temas (clave `ley`), casos (a)–(x)
+// del ruling, con el prefijo «ley·». Todo el banco corre con el entorno FIJADO
+// (`ENV`, sin `GITHUB_*`): el CI del central corre en push/pull_request y el lint
+// resuelve el ref de la ley por entorno; cada caso pone los `GITHUB_*` que usa.
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, existsSync, readFileSync, readdirSync } from 'fs';
 import { spawnSync } from 'child_process';
 import { tmpdir } from 'os';
@@ -48,6 +53,7 @@ const IDX_LINES = ['- [ADR-1](docs/decisions/decisions.md#adr-1) — Uno',
                    '- [ADR-2](docs/decisions/decisions.md#adr-2) — Dos',
                    '- [ADR-3](docs/decisions/decisions.md#adr-3) — Tres'];
 const CFG = { volumes: ['docs/decisions/vol.md'], index: 'decisions.md', strictFrom: 1, extraSources: [] };
+const ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GITHUB_')));
 
 function run(nombre, { vol = VOL, idx = IDX_LINES.join('\n') + '\n', cfg = CFG } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'adr-lint-bank-'));
@@ -56,7 +62,7 @@ function run(nombre, { vol = VOL, idx = IDX_LINES.join('\n') + '\n', cfg = CFG }
     writeFileSync(join(dir, 'docs/decisions/vol.md'), vol);
     writeFileSync(join(dir, 'decisions.md'), idx);
     writeFileSync(join(dir, 'adr-lint.config.json'), JSON.stringify(cfg));
-    const r = spawnSync(process.execPath, [LINT], { cwd: dir, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [LINT], { cwd: dir, encoding: 'utf8', env: ENV });
     return { nombre, code: r.status, out: (r.stdout || '') + (r.stderr || '') };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -92,8 +98,8 @@ const sandbox = files => {
   for (const [p, c] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), typeof c === 'string' ? c : JSON.stringify(c)); }
   return dir;
 };
-const exec = (dir, script, args = []) => {
-  const r = spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: 'utf8' });
+const exec = (dir, script, args = [], env = {}) => {
+  const r = spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: 'utf8', env: { ...ENV, ...env } });
   return { code: r.status, out: (r.stdout || '') + (r.stderr || '') };
 };
 const git = (dir, ...a) => spawnSync('git', ['-c', 'user.email=bank@local', '-c', 'user.name=bank', ...a], { cwd: dir, encoding: 'utf8' });
@@ -525,6 +531,119 @@ caso('(336·c) adr-index --check · una mención nueva desfasa «citada en» ⇒
 }));
 // (336·d) wmcb `main` (volúmenes, sin claves nuevas): la ruta de volúmenes no cambia — los casos (v) y (h)
 // siguen asertando la salida literal de antes; arriba, (336·b) con ficheros decisions-*.md presentes.
+
+// ── central#469 (AP-151): ley por temas (clave `ley`), casos (a)–(x) del ruling ──
+// Repo git con ADR-300 (< desde) y tres temas; tag `base`. Cada caso commitea su
+// cambio y corre el lint con `--ley-vs base` o con los `GITHUB_*` que pone.
+const LEYD = 'docs/decisions/ley';
+const FL = n => `${ADRD}/ADR-${String(n).padStart(3, '0')}.md`;
+const TABLA = filas => '| Qué | Cómo |\n|---|---|\n' + filas.map(f => `| ${f} | retira |\n`).join('');
+const adrLey = (n, { nivel = 1, filas = [], sinNivel = false, sinTabla = false } = {}) => `## ADR-${n} — Ley ${n}\n\n` +
+  (sinNivel ? '' : `**Nivel de ley:** ${nivel}\n\n`) + 'Texto.\n\n**Alternativas descartadas.** Ninguna.\n\n**Coste de revertir.** Bajo.\n\n' +
+  (sinTabla ? '' : `## Qué retira, sustituye o modifica\n\n${TABLA(filas)}\n`);
+const rectLey = (n, k, { nivel, filas } = {}) => `### ADR-${n}·R·${k} (2026-12-01) — rectifica\n\n` +
+  (nivel != null ? `**Nivel de ley:** ${nivel}\n\n` : '') + 'Línea.\n\n' + (filas ? `#### Qué retira, sustituye o modifica\n\n${TABLA(filas)}\n` : '');
+const T = t => `${LEYD}/temas/${t}.md`;
+const TEMA = t => `# ${t}\n\n- La regla uno de ${t} vale (ADR-300).\n- La regla dos de ${t} también (ADR-300).\n`;
+const idxL = ns => ns.map(n => `- [ADR-${n}](${FL(n)}) — ADR ${n}`).join('\n') + '\n';
+const leyRepo = ({ ley = {}, adrs = {} } = {}) => {
+  const todos = { 300: adr(300, 'Antigua'), ...adrs };
+  const d = sandbox({ 'adr-lint.config.json': { ...DIR_CFG, ley: { dir: LEYD, desde: 374, ...ley } }, 'decisions.md': idxL(Object.keys(todos)),
+    ...Object.fromEntries(Object.entries(todos).map(([n, t]) => [FL(n), t])),
+    [T('visor')]: TEMA('visor'), [T('fiscal')]: TEMA('fiscal'), [T('motor-bucle')]: TEMA('motor-bucle'), [`${LEYD}/derogaciones.md`]: '# Derogaciones\n' });
+  git(d, 'init', '-q'); commit(d, 'base'); git(d, 'tag', 'base');
+  return d;
+};
+const nuevo = (d, n, txt) => { W(d, FL(n), txt); W(d, 'decisions.md', R_(d, 'decisions.md') + `- [ADR-${n}](${FL(n)}) — ADR ${n}\n`); };
+const anexa = (d, n, txt) => W(d, FL(n), R_(d, FL(n)) + txt);
+const cita = (d, t) => sub(d, T(t), 'vale (ADR-300).', 'vale (ADR-300, ADR-374).');
+const vineta = (d, t) => sub(d, T(t), 'vale (ADR-300).', 'ya no vale (ADR-374).');
+const leyLint = (d, args = ['--ley-vs', 'base'], env = {}) => exec(d, LINT, args, env);
+// Varios literales en la misma salida: si falta alguno, el caso falla (code -1).
+const todas = (r, ms) => ({ ...r, code: ms.every(m => r.out.includes(m)) ? r.code : -1, out: r.out + (ms.every(m => r.out.includes(m)) ? '' : '\nfaltan: ' + ms.filter(m => !r.out.includes(m)).join(' | ')) });
+const ley = (nombre, opts, mut, fn) => caso(`ley·${nombre}`, conDir(() => leyRepo(opts), d => { mut(d); commit(d, 'cambio'); return fn(d); }));
+const LEY_VERDE_SIN_CLAVE = 'ADR-LINT verde (layout dir: 2 ficheros, 0 rectificaciones en docs/decisions/adr, reglas estrictas desde ADR-1).\n';
+const evento = (d, before) => { const p = join(d, '..', `${d.split('/').pop()}-evento.json`); writeFileSync(p, JSON.stringify({ before })); return p; };
+const conEvento = (before, fn) => d => { const p = evento(d, before); try { return fn(d, p); } finally { rmSync(p, { force: true }); } };
+const L3_SOLO = d => nuevo(d, 374, adrLey(374, { nivel: 0 }));
+
+ley('(a) sin clave ⇒ salida byte-idéntica (también con GITHUB_* de pull_request)', {}, d => {
+  W(d, 'adr-lint.config.json', JSON.stringify(DIR_CFG)); nuevo(d, 374, adrLey(374, { sinNivel: true, sinTabla: true }));
+}, d => { const r = leyLint(d, [], { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'no-existe' }); return { ...r, code: r.out === LEY_VERDE_SIN_CLAVE ? r.code : -1, esperaCode: 0 }; });
+ley('(b) ADR ≥ desde sin tabla ⇒ rojo L2', {}, d => { nuevo(d, 374, adrLey(374, { sinTabla: true })); cita(d, 'visor'); },
+  d => ({ ...leyLint(d, []), esperaCode: 1, esperaMsg: `${FL(374)}:1: [L2] ADR-374 sin apartado «## Qué retira, sustituye o modifica»` }));
+ley('(c) sin línea de nivel ⇒ rojo L1', {}, d => { nuevo(d, 374, adrLey(374, { sinNivel: true })); cita(d, 'visor'); },
+  d => ({ ...leyLint(d, []), esperaCode: 1, esperaMsg: `${FL(374)}:1: [L1] ADR-374 sin línea «**Nivel de ley:** 0|1|2»` }));
+ley('(c′) nivel 3 ⇒ rojo L1', {}, d => { nuevo(d, 374, adrLey(374, { nivel: 3 })); cita(d, 'visor'); },
+  d => ({ ...leyLint(d, []), esperaCode: 1, esperaMsg: '[L1] ADR-374: «**Nivel de ley:** 3» no es 0, 1 ni 2' }));
+ley('(d) ADR nuevo sin tocar la ley ⇒ rojo L3', {}, L3_SOLO,
+  d => ({ ...leyLint(d), esperaCode: 1, esperaMsg: '[L3] ADR-374 entra sin la ley que lo recoge' }));
+ley('(e) tabla con filas, declarado 1 ⇒ rojo «corresponde 2 (tabla con filas)» y L5 literal', {}, d => { nuevo(d, 374, adrLey(374, { filas: ['ADR-300 D2'] })); cita(d, 'visor'); },
+  d => ({ ...todas(leyLint(d), ['ADR-374 declara nivel 1; corresponde 2 (tabla con filas)', 'ADR-LEY ADR-374 nivel=2 declarado=1 calculado=2\n']), esperaCode: 1 }));
+ley('(f) dos temas, declarado 1 ⇒ rojo «corresponde 2 (dos temas)»', {}, d => { nuevo(d, 374, adrLey(374)); cita(d, 'visor'); cita(d, 'fiscal'); },
+  d => ({ ...leyLint(d), esperaCode: 1, esperaMsg: 'ADR-374 declara nivel 1; corresponde 2 (dos temas)' }));
+ley('(g) tema motor-bucle con temasNivel2 ["motor-*"], declarado 1 ⇒ rojo «corresponde 2 (tema motor-bucle)»', { ley: { temasNivel2: ['motor-*'] } },
+  d => { nuevo(d, 374, adrLey(374)); cita(d, 'motor-bucle'); },
+  d => ({ ...leyLint(d), esperaCode: 1, esperaMsg: 'ADR-374 declara nivel 1; corresponde 2 (tema motor-bucle)' }));
+ley('(g′) mismo tema sin temasNivel2 ⇒ verde, nivel=1', {}, d => { nuevo(d, 374, adrLey(374)); cita(d, 'motor-bucle'); },
+  d => ({ ...leyLint(d), esperaCode: 0, esperaMsg: 'ADR-LEY ADR-374 nivel=1 declarado=1 calculado=0\n' }));
+ley('(h) declarado 0 con una viñeta cambiada ⇒ rojo «corresponde 1 (viñeta cambiada en visor.md)»', {}, d => { nuevo(d, 374, adrLey(374, { nivel: 0 })); vineta(d, 'visor'); },
+  d => ({ ...todas(leyLint(d), ['ADR-374 declara nivel 0; corresponde 1 (viñeta cambiada en visor.md)', 'ADR-LEY ADR-374 nivel=1 declarado=0 calculado=1\n']), esperaCode: 1 }));
+ley('(h′) declarado 0 añadiendo una viñeta ⇒ rojo «corresponde 1»', {}, d => { nuevo(d, 374, adrLey(374, { nivel: 0 })); W(d, T('visor'), R_(d, T('visor')) + '- Regla nueva (ADR-374).\n'); },
+  d => ({ ...leyLint(d), esperaCode: 1, esperaMsg: 'corresponde 1 (viñeta cambiada en visor.md)' }));
+ley('(i) declarado 0 cambiando solo la cita ⇒ verde, L5 literal', {}, d => { nuevo(d, 374, adrLey(374, { nivel: 0 })); cita(d, 'visor'); },
+  d => ({ ...leyLint(d), esperaCode: 0, esperaMsg: 'ADR-LEY ADR-374 nivel=0 declarado=0 calculado=0\n' }));
+ley('(i″) cambio sin commitear en un tema no cuenta (diff = <ref>..HEAD) ⇒ verde, nivel=0', {}, d => { nuevo(d, 374, adrLey(374, { nivel: 0 })); cita(d, 'visor'); },
+  d => { vineta(d, 'fiscal'); return { ...leyLint(d), esperaCode: 0, esperaMsg: 'ADR-LEY ADR-374 nivel=0 declarado=0 calculado=0\n' }; });
+ley('(j) ADR < desde sin tabla ni nivel ⇒ verde, sin línea L5', {}, d => nuevo(d, 301, adr(301, 'Antigua bis')), d => {
+  const r = leyLint(d);
+  return { ...r, code: r.out.includes('ADR-LEY ADR-') ? -1 : r.code, esperaCode: 0, esperaMsg: 'ADR-LINT verde (layout dir: 2 ficheros' };
+});
+ley('(k) pull_request + GITHUB_BASE_REF ⇒ mismo resultado que --ley-vs', {}, d => { nuevo(d, 374, adrLey(374, { filas: ['x'] })); cita(d, 'visor'); }, d => {
+  git(d, 'update-ref', 'refs/remotes/origin/main', 'base');
+  const a = leyLint(d), b = leyLint(d, [], { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'main' });
+  return { ...b, code: a.code === b.code && a.out === b.out ? b.code : -1, out: `--ley-vs:\n${a.out}\npull_request:\n${b.out}`, esperaCode: 1, esperaMsg: 'corresponde 2 (tabla con filas)' };
+});
+ley('(l) push con before válido ⇒ reglas de diff (rojo L3)', {}, L3_SOLO, d => {
+  const before = git(d, 'rev-parse', 'base').stdout.trim();
+  return conEvento(before, (d, p) => ({ ...leyLint(d, [], { GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: p }), esperaCode: 1, esperaMsg: '[L3] ADR-374 entra sin la ley que lo recoge' }))(d);
+});
+ley('(m) push con before 0000… ⇒ sin ref base, verde', {}, L3_SOLO, conEvento('0'.repeat(40),
+  (d, p) => ({ ...leyLint(d, [], { GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: p }), esperaCode: 0, esperaMsg: 'ADR-LEY sin ref base: solo reglas estáticas\n' })));
+ley('(n) --ley-vs a un ref inexistente ⇒ exit 2', {}, L3_SOLO, d => ({ ...leyLint(d, ['--ley-vs', 'no-existe']), esperaCode: 2, esperaMsg: '<ref> «no-existe» ilegible' }));
+ley('(o) R·1 nueva con nivel 1 y tabla propia vacía sobre ADR con filas, viñeta cambiada ⇒ verde', { adrs: { 374: adrLey(374, { nivel: 2, filas: ['x'] }) } },
+  d => { anexa(d, 374, rectLey(374, 1, { nivel: 1, filas: [] })); vineta(d, 'visor'); }, d => {
+    const r = leyLint(d);
+    return { ...r, code: r.out.includes('ADR-LEY ADR-374 nivel') ? -1 : r.code, esperaCode: 0, esperaMsg: 'ADR-LEY ADR-374·R·1 nivel=1 declarado=1 calculado=1\n' };
+  });
+ley('(p) dos unidades ⇒ dos líneas L5', {}, d => { nuevo(d, 374, adrLey(374, { nivel: 0 })); nuevo(d, 375, adrLey(375, { nivel: 0 })); cita(d, 'visor'); },
+  d => ({ ...todas(leyLint(d), ['ADR-LEY ADR-374 nivel=0 declarado=0 calculado=0\nADR-LEY ADR-375 nivel=0 declarado=0 calculado=0\n']), esperaCode: 0 }));
+caso('ley·(q) clave ley sin dir ⇒ exit 2', conDir(() => dirRepo(DIR_BASE, { cfg: { ley: { desde: 374 } } }),
+  d => ({ ...exec(d, LINT), esperaCode: 2, esperaMsg: 'ADR-LINT ERROR: adr-lint.config.json: ley.dir undefined no es una ruta' })));
+caso('ley·(q) clave ley sin desde ⇒ exit 2', conDir(() => dirRepo(DIR_BASE, { cfg: { ley: { dir: LEYD } } }),
+  d => ({ ...exec(d, LINT), esperaCode: 2, esperaMsg: 'ADR-LINT ERROR: adr-lint.config.json: ley.desde undefined no es un número de ADR' })));
+casos.push({ r: run('ley·(r) clave ley con layout de volúmenes ⇒ exit 2', { cfg: { ...CFG, ley: { dir: LEYD, desde: 374 } } }),
+  esperaCode: 2, esperaMsg: 'ADR-LINT ERROR: adr-lint.config.json: la ley exige layout dir (la config declara «volumes»)' });
+ley('(s) R·1 nueva sin línea propia hereda el declarado 2 ⇒ verde', { adrs: { 374: adrLey(374, { nivel: 2 }) } },
+  d => { anexa(d, 374, rectLey(374, 1)); vineta(d, 'visor'); },
+  d => ({ ...leyLint(d), esperaCode: 0, esperaMsg: 'ADR-LEY ADR-374·R·1 nivel=2 declarado=2 calculado=1\n' }));
+ley('(t) R·1 nueva sin tabla propia sobre ADR con filas ⇒ la tabla del ADR no cuenta, verde', { adrs: { 374: adrLey(374, { nivel: 2, filas: ['x'] }) } },
+  d => { anexa(d, 374, rectLey(374, 1, { nivel: 1 })); vineta(d, 'visor'); },
+  d => ({ ...leyLint(d), esperaCode: 0, esperaMsg: 'ADR-LEY ADR-374·R·1 nivel=1 declarado=1 calculado=1\n' }));
+ley('(u) push con before fuera del clon ⇒ sin ref base, verde (no exit 2)', {}, L3_SOLO, conEvento('f'.repeat(40),
+  (d, p) => ({ ...leyLint(d, [], { GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: p }), esperaCode: 0, esperaMsg: 'ADR-LEY sin ref base: solo reglas estáticas\n' })));
+ley('(v) pull_request con GITHUB_BASE_REF a una rama inexistente ⇒ exit 2', {}, L3_SOLO,
+  d => ({ ...leyLint(d, [], { GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'no-existe' }), esperaCode: 2, esperaMsg: 'merge-base de origin/no-existe y HEAD ilegible' }));
+for (const [mal, txt] of [[{ desde: '374' }, 'ley.desde "374" no es un número de ADR'], [{ desde: 0 }, 'ley.desde 0 no es un número de ADR'],
+  [{ temasNivel2: 'motor-*' }, 'ley.temasNivel2 "motor-*" no es una lista'], [{ guardCheck: 1 }, 'ley.guardCheck 1 no es una cadena'], [{ dir: 5 }, 'ley.dir 5 no es una ruta']])
+  caso(`ley·(w) ${JSON.stringify(mal)} ⇒ exit 2`, conDir(() => dirRepo(DIR_BASE, { cfg: { ley: { dir: LEYD, desde: 374, ...mal } } }),
+    d => ({ ...exec(d, LINT), esperaCode: 2, esperaMsg: txt })));
+casos.push({ r: run('ley·(w) volúmenes · desde "374" ⇒ exit 2 (validada sin el parser)', { cfg: { ...CFG, ley: { dir: LEYD, desde: '374' } } }),
+  esperaCode: 2, esperaMsg: 'ADR-LINT ERROR: adr-lint.config.json: ley.desde "374" no es un número de ADR' });
+ley('(x) rectificación nueva sin tocar la ley ⇒ rojo L3 con su id', { adrs: { 374: adrLey(374, { nivel: 0 }) } },
+  d => anexa(d, 374, rectLey(374, 1, { nivel: 0 })),
+  d => ({ ...leyLint(d), esperaCode: 1, esperaMsg: '[L3] ADR-374·R·1 entra sin la ley que lo recoge' }));
+caso('ley·--ley-vs sin clave ley ⇒ exit 2', conDir(() => dirRepo(DIR_BASE), d => ({ ...exec(d, LINT, ['--ley-vs', 'HEAD']), esperaCode: 2, esperaMsg: '--ley-vs exige la clave «ley»' })));
 
 let rojo = 0;
 for (const { r, esperaCode, esperaMsg } of casos) {
