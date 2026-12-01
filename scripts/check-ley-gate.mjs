@@ -65,7 +65,7 @@ const DUDAS = '# Tema\n\n## Reglas\n\n- regla vieja (ADR-300)\n\n## Dudas abiert
 {
   const t = L.comentarioRetencion(['ADR-380', 'ADR-381'], 'arm-de-cola');
   const lineas = t.split('\n');
-  check(lineas.includes('<!-- ley-gate: ADR-380 ADR-381 -->') && lineas.includes('<!-- arm-retenido: arm-de-cola -->') && /puerta de ley \(ADR-373 D31\)/.test(t),
+  check(lineas.includes('<!-- ley-gate: ADR-380,ADR-381 -->') && lineas.includes('<!-- arm-retenido: arm-de-cola -->') && /puerta de ley \(ADR-373 D31\)/.test(t),
     '(i) comentarioRetencion: cada marcador en su propia línea');
   const ret = C.armRetenido([{ body: '@claude', author_association: 'OWNER' }, { body: t, author_association: 'OWNER' }]);
   check(ret && ret.origen === 'arm-de-cola', '(i) critica.armRetenido reconoce la retención de la puerta');

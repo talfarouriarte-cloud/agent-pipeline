@@ -28,7 +28,7 @@
 //    label. Fallo de lectura ⇒ nada en ese tick.
 //
 // MARCADORES (fila en `protocol.md` § Marcadores):
-//  - `<!-- ley-gate: ADR-NNN[ ADR-MMM…] -->` (gate, en cada retención: el
+//  - `<!-- ley-gate: ADR-NNN[,…] -->` (gate, en cada retención: el
 //    conjunto de faltantes; la deduplicación del texto lo compara).
 //  - `<!-- arm-retenido: <origen> -->` (el de AP-128, en cada retención).
 //  - `<!-- ley-gate-reemitido -->` (Watchdog, en el arm re-emitido, junto a
@@ -76,7 +76,7 @@ const decidir = ({ labels, cfgLey, citados, recogidos, prAbierto }) => {
 // retención) ⇒ solo los dos marcadores, sin el párrafo.
 const comentarioRetencion = (faltan, origen, completo = true) => [
   ...(completo ? [`**claude-code · puerta de ley (ADR-373 D31)**: la ley no recoge ${faltan.join(', ')}; no se arma. Se re-arma solo cuando la ley de la rama por defecto lo recoja.`, ''] : []),
-  `<!-- ley-gate: ${faltan.join(' ')} -->`,
+  `<!-- ley-gate: ${faltan.join(',')} -->`,
   `<!-- arm-retenido: ${origen || 'manual'} -->`,
 ].join('\n');
 const marcadoresDe = (texto) => {
