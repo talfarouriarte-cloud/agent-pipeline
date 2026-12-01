@@ -64,4 +64,6 @@ Editar ficheros, abrir PRs, armar issues, comentar en PRs, poner o quitar labels
 
 ## 6. Presupuesto
 
+**Cómo se publica.** Escribe cada cuerpo con la herramienta Write en `.suite-steward/salida-<n>.md` (directorio ignorado por git; es el único sitio donde escribes) y pásalo con `--body-file` a `gh issue create` o `gh issue comment`. Un cuerpo por heredoc, `$(...)` o tubería no está entre las herramientas permitidas: la orden se deniega y no se publica nada (run del 2026-12-01 en asesoramiento: 37 turnos, 5 denegaciones, ningún issue).
+
 Publica primero la Salida 1 con lo que tengas y añade después. Si llevas la mitad de los turnos sin publicarla, publícala ya y deja en «Estructura» qué no has podido comprobar. Un issue de estado incompleto vale más que ninguno: el criterio falsable de AP-140 es un `suite-salud` por semana sin huecos.

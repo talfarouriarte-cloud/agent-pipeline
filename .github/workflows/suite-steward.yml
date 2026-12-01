@@ -285,7 +285,7 @@ jobs:
             --fallback-model ${{ inputs.steward_fallback_model }}
             --effort high
             --max-turns ${{ steps.presupuesto.outputs.turnos }}
-            --allowedTools "Read,Glob,Grep,Bash(git log:*),Bash(git grep:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh issue comment:*),Bash(gh issue close:*),Bash(gh api:*)"
+            --allowedTools "Read,Glob,Grep,Write,Bash(git log:*),Bash(git grep:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh issue comment:*),Bash(gh issue close:*),Bash(gh api:*)"
           prompt: |
             REPO: ${{ github.repository }}
             MODO: ${{ inputs.modo }}
@@ -303,6 +303,10 @@ jobs:
             2. Salida 1, SIEMPRE y primero: el issue
                `Estado de la suite · REPO · SEMANA` con label `suite-salud`
                (dedupe por título; cierra el de la semana anterior).
+               Publicación: escribe el cuerpo con la herramienta Write en
+               `.suite-steward/salida-<n>.md` y pásalo con `--body-file`
+               (`gh issue create`, `gh issue comment`). Un cuerpo por heredoc,
+               `$(...)` o tubería no está permitido y no se publica.
             3. Salida 2: issues `suite-limpieza` + `eje:local`, tope 3 (12 en
                `inicial`), sin arm y sin mención a ningún agente; cada uno dice
                qué invariante deja de vigilarse y si otro test lo cubre.
