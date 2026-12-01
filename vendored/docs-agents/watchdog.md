@@ -266,8 +266,11 @@ irrecuperables, re-redactados por el Architect desde la decisión).
 **Limpieza de panel — regla dura (finplan#1327, 2026-07-13):** antes de
 cerrar un issue de auditoría o `process-proposal` como «hueco»/«sin
 informe»/«no consumido», lectura mecánica FRESCA del panel en ese instante
-(`gh api repos/<repo>/issues/<n>/comments --paginate` + grep de
-`## Métricas de proceso` para el informe del Auditor y de
+(`gh api repos/<repo>/issues/<n>/comments --paginate` + grep, en UN
+mismo comentario sin marcador `audit-parcial`, de los tres encabezados
+`## Métricas de proceso`, `## Ledger de valor por proceso` y
+`## Matriz de calidad` anclados a inicio de línea (definición de AP-161)
+para el informe del Auditor y de
 `process-review-done` para la revisión de proceso), y la afirmación «sin
 informe» debe CITAR esa lectura — el estándar de cita-verbatim de
 resolver-protocol aplicado al ESTADO, nunca una lectura heredada de otro
