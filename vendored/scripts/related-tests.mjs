@@ -18,6 +18,16 @@
 //     mismo paquete. Grafo por escaneo estático de `import … from`, `import(…)`
 //     y `export … from` con rutas relativas y alias de `tsconfig.json` `paths`.
 //     Un import que no se resuelve se ignora.
+//     Aristas que no son imports (AP-157, central#441/#465), también directos:
+//     (ruta) un test con un literal de cadena como argumento de `readFileSync(`,
+//     `readFile(`, `resolve(`, `join(` o `new URL(…, import.meta.url)` (y, con
+//     varios literales, su unión con `/`) que resuelve —contra el directorio del
+//     test, la raíz del paquete y la del repo, en ese orden— a un fichero cambiado
+//     de CUALQUIER paquete (también borrado); (lista) `"listas": [{ "json":
+//     "<ruta>", "tests": ["<ruta>", …] }]` en el paquete, rutas desde la raíz
+//     del repo: si el diff toca el JSON o un fichero que el JSON nombra como
+//     cadena (contra la raíz del paquete o la del repo), entran esos tests. Un
+//     paquete sin cambiados que alguna de las dos alcanza ya no se omite.
 //  3. Tope de 60 tests por paquete: (i) entero siempre; luego los directos y
 //     después los transitivos, cada grupo por ruta ascendente, hasta 60. El
 //     resto se declara (lo cubre el CI). (i) > 60 ⇒ `tope-superado-por-diff`.
@@ -40,7 +50,7 @@
 // Salida: la línea del marcador por stdout; exit 1 solo con `rojo`.
 // Banco: `scripts/check-related-tests.mjs`.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -185,9 +195,96 @@ export function grafoInverso(ficheros, leer, alias, ausentes = []) {
   return inv;
 }
 
-// ── Selección con tope. Devuelve {ejecutar, declarar, delDiff, tope}.
+// ── Aristas que no son imports (AP-157). Rutas del repo en `cambiadosRepo`.
+const LLAMADAS_RUTA = /\b(readFileSync|readFile|resolve|join)\s*\(|\bnew\s+URL\s*\(/g;
+const LITERAL = /^(?:'([^'\\]*)'|"([^"\\]*)"|`([^`\\$]*)`)$/;
+
+// Argumentos de primer nivel de la llamada que abre en `i` (tras el paréntesis).
+function argumentos(src, i) {
+  const args = [];
+  let prof = 0, ini = i, q = null;
+  for (let k = i; k < src.length; k++) {
+    const c = src[k];
+    if (q) { if (c === '\\') k++; else if (c === q) q = null; continue; }
+    if (c === "'" || c === '"' || c === '`') q = c;
+    else if (c === '(' || c === '[' || c === '{') prof++;
+    else if (c === ')' || c === ']' || c === '}') {
+      if (prof === 0) { args.push(src.slice(ini, k).trim()); return args.filter((a) => a !== ''); }
+      prof--;
+    } else if (c === ',' && prof === 0) { args.push(src.slice(ini, k).trim()); ini = k + 1; }
+  }
+  return [];
+}
+
+// Literales de ruta de un fuente: cada literal de las llamadas de `LLAMADAS_RUTA`
+// y, con varios, su unión con `/`. `new URL` solo con `import.meta.url`.
+export function literalesRuta(src) {
+  const out = new Set();
+  for (const m of src.matchAll(LLAMADAS_RUTA)) {
+    const args = argumentos(src, m.index + m[0].length);
+    if (!m[1] && !args.slice(1).some((a) => a === 'import.meta.url')) continue;
+    const lits = args.map((a) => LITERAL.exec(a)).filter(Boolean).map((l) => l[1] ?? l[2] ?? l[3]).filter((l) => l !== '');
+    for (const l of lits) out.add(l);
+    if (lits.length > 1) out.add(lits.join('/'));
+  }
+  return [...out];
+}
+
+// Resuelve `lit` contra `bases` (rutas del repo, en orden): la primera base donde
+// el fichero existe o es un cambiado (borrado incluido). Fuera del repo ⇒ null.
+export function resolverRuta(lit, bases, existe, cambiadosRepo) {
+  if (lit.startsWith('/')) return null;
+  for (const b of bases) {
+    const r = posix.normalize(posix.join(b, lit));
+    if (r.startsWith('../') || r === '..' || r === '.') continue;
+    if (cambiadosRepo.has(r) || existe(r)) return r;
+  }
+  return null;
+}
+
+// Tests del paquete con arista (ruta): rutas relativas al paquete.
+export function aristasRuta({ dir, tests, leer, existe, cambiadosRepo }) {
+  const out = new Set();
+  const pre = (f) => posix.join(dir || '.', f);
+  for (const t of tests) {
+    let src;
+    try { src = leer(t); } catch { continue; }
+    const bases = [posix.dirname(pre(t)), posix.normalize(dir || '.'), '.'];
+    if (literalesRuta(src).some((l) => cambiadosRepo.has(resolverRuta(l, bases, existe, cambiadosRepo)))) out.add(t);
+  }
+  return out;
+}
+
+// Cadenas de un JSON (valores y claves), recursivo.
+function cadenas(v, out = []) {
+  if (typeof v === 'string') out.push(v);
+  else if (Array.isArray(v)) for (const x of v) cadenas(x, out);
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { out.push(k); cadenas(x, out); }
+  return out;
+}
+
+// Tests del paquete con arista (lista): rutas relativas al paquete.
+export function aristasLista({ dir, listas = [], leerJson, cambiadosRepo }) {
+  const out = new Set();
+  const base = posix.normalize(dir || '.');
+  const quitar = base === '.' ? (f) => f : (f) => f.slice(base.length + 1);
+  for (const l of listas) {
+    let hit = cambiadosRepo.has(posix.normalize(l.json));
+    if (!hit) {
+      const nombradas = cadenas(leerJson(l.json));
+      hit = nombradas.some((s) => [base, '.'].some((b) => cambiadosRepo.has(posix.normalize(posix.join(b, s)))));
+    }
+    if (hit) for (const t of l.tests) out.add(quitar(posix.normalize(t)));
+  }
+  return out;
+}
+
+// ── Selección con tope. Devuelve {ejecutar, declarar, delDiff, tope, via}.
 // `prioritario(f)`: los de (ii) que lo cumplen van primero, antes del corte.
-export function seleccionar({ cambiados, ficheros, esTest, inv, tope = TOPE, prioritario = () => false }) {
+// `aristas`: Map test → 'ruta' | 'lista' (AP-157); entran como directos. `via`
+// guarda el sufijo de los que solo son directos por esa arista (el import
+// directo manda; entre las dos, `ruta` antes que `lista`).
+export function seleccionar({ cambiados, ficheros, esTest, inv, tope = TOPE, prioritario = () => false, aristas = new Map() }) {
   const existe = new Set(ficheros);
   const delDiff = cambiados.filter((f) => existe.has(f) && esTest(f)).sort();
   const enDiff = new Set(delDiff);
@@ -203,6 +300,12 @@ export function seleccionar({ cambiados, ficheros, esTest, inv, tope = TOPE, pri
     }
     frente = sig;
   }
+  const via = {};
+  for (const [t, v] of aristas) {
+    if (!existe.has(t) || !esTest(t) || enDiff.has(t) || dist.get(t) === 1) continue;
+    dist.set(t, 1);
+    via[t] = v;
+  }
   const relacionados = [...dist].filter(([f, d]) => d > 0 && esTest(f) && !enDiff.has(f));
   const directos = relacionados.filter(([, d]) => d === 1).map(([f]) => f).sort();
   const transitivos = relacionados.filter(([, d]) => d > 1).map(([f]) => f).sort();
@@ -214,6 +317,7 @@ export function seleccionar({ cambiados, ficheros, esTest, inv, tope = TOPE, pri
     declarar: resto.slice(hueco).sort(),
     delDiff,
     tope: delDiff.length > tope,
+    via,
   };
 }
 
@@ -247,13 +351,31 @@ export function fallidos(lote, salida) {
   return hit.length ? hit : lote;
 }
 
-// ── Configuración: array de paquetes; `prioridad`, si está, array de globs.
+// ── Configuración: array de paquetes; `prioridad`, si está, array de globs;
+// `listas`, si está, array de `{ json, tests }` con rutas desde la raíz del repo
+// y cada test dentro del `dir` del paquete y casando su glob `tests` (AP-157).
 export function validarConfig(config) {
   if (!Array.isArray(config)) throw new Error(`${CONFIG} no es un array de paquetes`);
+  const cadena = (x) => typeof x === 'string' && x !== '';
   for (const p of config) {
-    if (p?.prioridad === undefined) continue;
-    if (!Array.isArray(p.prioridad) || !p.prioridad.every((g) => typeof g === 'string' && g !== '')) {
+    if (p?.prioridad !== undefined && (!Array.isArray(p.prioridad) || !p.prioridad.every(cadena))) {
       throw new Error(`${CONFIG}: \`prioridad\` de \`${p.dir}\` no es un array de globs`);
+    }
+    if (p?.listas === undefined) continue;
+    const mal = (que) => new Error(`${CONFIG}: \`listas\` de \`${p.dir}\` ${que}`);
+    if (!Array.isArray(p.listas)) throw mal('no es un array de `{ json, tests }`');
+    const dir = posix.normalize(String(p.dir ?? '.').replace(/\/+$/, '') || '.');
+    const re = globToRegExp(String(p.tests ?? ''));
+    for (const l of p.listas) {
+      if (!l || typeof l !== 'object' || !cadena(l.json) || !Array.isArray(l.tests) || !l.tests.length || !l.tests.every(cadena)) {
+        throw mal('no es un array de `{ json, tests }`');
+      }
+      for (const t of l.tests) {
+        const n = posix.normalize(t);
+        const rel = dir === '.' ? n : n.startsWith(`${dir}/`) ? n.slice(dir.length + 1) : null;
+        if (rel === null || rel.startsWith('../')) throw mal(`declara \`${t}\`, fuera del \`dir\` del paquete`);
+        if (!re.test(rel)) throw mal(`declara \`${t}\`, que no casa su glob \`tests\``);
+      }
     }
   }
   return config;
@@ -265,16 +387,27 @@ export async function relatedTests({ cwd = process.cwd(), cambiados, timeoutMs =
   if (!existsSync(rutaConfig)) return { resultado: 'sin-config', paquetes: [], ejecutados: 0, declarados: 0, tope: false, diffIncompleto: false, rojos: [] };
   const config = validarConfig(JSON.parse(readFileSync(rutaConfig, 'utf8')));
   const fin = reloj() + timeoutMs;
+  // Las aristas (ruta) y (lista) miran el diff entero, no solo el del paquete.
+  const cambiadosRepo = new Set(cambiados.map((f) => posix.normalize(f)));
+  const existe = (r) => { try { return statSync(join(cwd, r)).isFile(); } catch { return false; } };
+  const leerJson = (r) => { try { return JSON.parse(readFileSync(join(cwd, r), 'utf8')); } catch { return null; } };
   const paquetes = repartir(cambiados, config).map((p) => {
-    if (!p.cambiados.length) return { ...p, omitido: true, ejecutar: [], declarar: [], delDiff: [], hechos: [], rojos: [], tope: false };
+    const omitido = { ...p, omitido: true, ejecutar: [], declarar: [], delDiff: [], hechos: [], rojos: [], tope: false, via: {} };
+    if (!cambiados.length) return omitido;
     const raiz = resolve(cwd, p.dir || '.');
     const ficheros = listar(raiz);
     const re = globToRegExp(p.tests);
+    const esTest = (f) => re.test(f);
+    const leer = (f) => readFileSync(join(raiz, f), 'utf8');
+    const aristas = new Map();
+    for (const t of aristasLista({ dir: p.dir, listas: p.listas, leerJson, cambiadosRepo })) aristas.set(t, 'lista');
+    for (const t of aristasRuta({ dir: p.dir, tests: ficheros.filter(esTest), leer, existe, cambiadosRepo })) aristas.set(t, 'ruta');
+    if (!p.cambiados.length && !aristas.size) return omitido;
     const prio = (p.prioridad ?? []).map(globToRegExp);
     const presentes = new Set(ficheros);
     const ausentes = p.cambiados.filter((f) => !presentes.has(f));
-    const inv = grafoInverso(ficheros, (f) => readFileSync(join(raiz, f), 'utf8'), aliases(raiz), ausentes);
-    const sel = seleccionar({ cambiados: p.cambiados, ficheros, esTest: (f) => re.test(f), inv, prioritario: (f) => prio.some((r) => r.test(f)) });
+    const inv = grafoInverso(ficheros, leer, aliases(raiz), ausentes);
+    const sel = seleccionar({ cambiados: p.cambiados, ficheros, esTest, inv, prioritario: (f) => prio.some((r) => r.test(f)), aristas });
     return { ...p, ...sel, raiz, hechos: [], rojos: [] };
   });
   // Ejecuta `tests` del paquete en lotes hasta `limite`; false si el plazo venció.
@@ -316,8 +449,8 @@ export async function relatedTests({ cwd = process.cwd(), cambiados, timeoutMs =
 }
 
 // ── Cuerpo del comentario.
-const lista = (titulo, xs, max) => {
-  const vis = xs.slice(0, max).map((x) => `- \`${x}\``);
+const lista = (titulo, xs, max, suf = () => '') => {
+  const vis = xs.slice(0, max).map((x) => `- \`${x}\`${suf(x)}`);
   if (xs.length > max) vis.push(`- … y ${xs.length - max} más`);
   return `<details><summary>${titulo} (${xs.length})</summary>\n\n${vis.join('\n') || '_ninguno_'}\n\n</details>`;
 };
@@ -341,7 +474,10 @@ function cuerpoCon(sha, r, max) {
     lineas.push(`#### \`${p.dir || '.'}\`${p.omitido ? ' — sin cambiados, no se ejecuta' : ''}`);
     if (p.omitido) continue;
     const noHechos = p.ejecutar.filter((f) => !p.hechos.includes(f));
-    lineas.push(lista('ejecutados', p.hechos.map(pre), max), lista('declarados (los cubre el CI)', [...noHechos, ...p.declarar].map(pre), max), lista('tests del diff', p.delDiff.map(pre), max), '');
+    // Sufijo de la arista por la que entró el test (AP-157); nada si fue por import.
+    const via = new Map(Object.entries(p.via ?? {}).map(([f, v]) => [pre(f), v]));
+    const suf = (x) => (via.has(x) ? ` (${via.get(x)})` : '');
+    lineas.push(lista('ejecutados', p.hechos.map(pre), max, suf), lista('declarados (los cubre el CI)', [...noHechos, ...p.declarar].map(pre), max, suf), lista('tests del diff', p.delDiff.map(pre), max), '');
   }
   return lineas.join('\n');
 }
