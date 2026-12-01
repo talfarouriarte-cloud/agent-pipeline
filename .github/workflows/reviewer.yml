@@ -1223,6 +1223,13 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ (inputs.budget_pin_forzado && inputs.timeout_minutes) || (inputs.timeout_minutes >= 22 && inputs.timeout_minutes) || 22 }}
     if: github.event.action == 'labeled' && github.event.label.name == 'ley-revision:pendiente'
+    # Ruling: `contents: read`. Se amplía a las dos lecturas del GITHUB_TOKEN que
+    # necesitan el gate y el post-step (`pulls.get`, `issues.listComments`); toda
+    # escritura sale por PAT. Subconjunto de los del workflow: sin startup_failure.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
     steps:
       - name: Gate del revisor de ley (AP-152)
         id: gate
@@ -1337,9 +1344,10 @@ jobs:
             `docs/agents/ley-revisor.md`: léelo ENTERO antes de nada; si algo
             de aquí lo contradice, gana el mandato.
 
-            1. `gh pr diff ${{ github.event.pull_request.number }} > /tmp/diff.patch`
-               (el árbol de trabajo es el head del PR, `${{ github.event.pull_request.head.sha }}`).
-            2. `gh pr view ${{ github.event.pull_request.number }} --json comments > /tmp/thread.json`
+            1. `gh pr diff ${{ github.event.pull_request.number }} > .ley-diff.patch`
+               (el árbol de trabajo es el head del PR, `${{ github.event.pull_request.head.sha }}`;
+               ficheros de trabajo en el workspace, no en `/tmp`: el sandbox de rutas lo bloquea).
+            2. `gh pr view ${{ github.event.pull_request.number }} --json comments > .ley-thread.json`
                (rondas anteriores, si las hay).
             3. Revisa según el mandato: solo el diff, el ADR nuevo o
                rectificado, los ADRs que cita o que su tabla «Qué retira,

@@ -1714,7 +1714,11 @@ jobs:
                 try { cfgLey = await LR.cargarCfgLey({ github, owner, repo, ref: p0.base.ref }); }
                 catch (e) { await diag(n, `camino ley: \`adr-lint.config.json\` de \`${p0.base.ref}\` ilegible (${e.message}); no mergeo.`); return; }
                 if (!cfgLey) { core.info(`[epic-merge] ${trigger} sin clave ley en ${p0.base.ref}: no aplica.`); return; }
-                if (p0.base.ref !== process.env.IN_DEFAULT_BRANCH) { core.info(`[epic-merge] ${trigger} en PR contra ${p0.base.ref}: no aplica.`); return; }
+                // Rama por defecto REAL del repo (payload), no el input `default_branch`
+                // (cosmético hasta aquí; el stub pasa `main` y asesoramiento usa
+                // `develop`). Con clave `ley` y otra base, el desajuste se ve en el PR.
+                const ramaDefecto = (context.payload.repository && context.payload.repository.default_branch) || process.env.IN_DEFAULT_BRANCH;
+                if (p0.base.ref !== ramaDefecto) { await diag(n, `camino ley: ${trigger} en PR contra \`${p0.base.ref}\`, que no es la rama por defecto \`${ramaDefecto}\`: no mergeo (AP-152).`); return; }
                 const { data: pf } = await github.rest.pulls.get({ owner, repo, pull_number: n });
                 if (pf.state !== 'open' || pf.merged) return;
                 const sha = pf.head.sha;
@@ -1737,7 +1741,7 @@ jobs:
                 try { rs0 = await runsHead(); } catch (e) { core.warning(`[epic-merge] camino ley: runs del head ilegibles (${e.message}).`); }
                 const pushHead = (rs0 || []).map(r => r.created_at).filter(Boolean).sort()[0] || null;
                 const decidir = (guard) => LR.decidirMerge({ cfgLey, trigger, labels: pf.labels, pausaCola: !!pausa,
-                  baseRef: pf.base.ref, defaultBranch: process.env.IN_DEFAULT_BRANCH, ficheros, comments, headSha: sha, eventos, pushHead, guard });
+                  baseRef: pf.base.ref, defaultBranch: ramaDefecto, ficheros, comments, headSha: sha, eventos, pushHead, guard });
                 // Primero todo lo que no es el guard (sin sondeo inútil).
                 let d = decidir('success');
                 if (d.accion === 'merge') {
