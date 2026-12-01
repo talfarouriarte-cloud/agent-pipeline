@@ -12,7 +12,10 @@
 // de #356). Desde AP-160 (central#467 + #459) fija además la exclusión por run
 // vivo sobre el panel: desempate por antigüedad, espera acotada con reloj
 // simulado (`setTimeout` doblado), filtro anti-fantasma del Gate 0 y fallo de
-// lectura o de carga de `en-vuelo.cjs` ⇒ comportamiento de antes. Cuelga del piggyback de `check-embedded-js.mjs` por la misma razón
+// lectura o de carga de `en-vuelo.cjs` ⇒ comportamiento de antes. Desde AP-161
+// (central#429) fija la definición de informe publicado: los tres bloques fijos
+// (métricas, ledger, matriz) con su encabezado anclado en UN mismo comentario;
+// métricas sin alguno de los otros ⇒ informe incompleto (re-arm / `stalled`). Cuelga del piggyback de `check-embedded-js.mjs` por la misma razón
 // que sus hermanos: su paso propio de `ci.yml` sería un cambio de workflow.
 import { readFileSync, mkdtempSync, mkdirSync, copyFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -35,7 +38,13 @@ const run = cargarStep(step.with.script, NOMBRE);
 const TALLA_PRE = { body: '#10 · M <!-- talla-pre: M --> · 1·1·1·1·1 = 5 — x' };
 const PARCIAL_METRICAS = { body: '<!-- audit-parcial: metricas -->\n### Parcial · métricas de proceso\n(a) PRs por issue: 1\n' };
 const PARCIAL_BACKTICKS = { body: '<!-- audit-parcial: metricas -->\n### Parcial\nirá en el bloque `## Métricas de proceso` del informe final\n' };
-const INFORME = { body: '## Métricas de proceso\n(a) 1\n\n## Análisis de repescas (5 whys)\nSin repescas.' };
+const METRICAS = '## Métricas de proceso\n(a) 1\n\n## Análisis de repescas (5 whys)\nSin repescas.';
+const LEDGER = '## Ledger de valor por proceso\n| actor | clase |\n';
+const MATRIZ = '## Matriz de calidad\nfuga 0, rework 0\n';
+// AP-161: el informe publicado lleva los tres bloques fijos en un mismo comentario.
+const INFORME = { body: [METRICAS, LEDGER, MATRIZ].join('\n\n') };
+// Informe cortado por el tracking comment tras las métricas (asesoramiento#3561/#3603).
+const INFORME_SOLO_METRICAS = { body: METRICAS };
 // Informe final que, al reensamblar, arrastró la línea del marcador del parcial de métricas.
 const INFORME_CON_MARCADOR = { body: '<!-- audit-parcial: metricas -->\n' + INFORME.body };
 // Texto literal del comentario `informe-no-publicado` previo a AP-127 (citaba la cadena de HAS_REPORT).
@@ -100,7 +109,9 @@ async function caso({ comments, kind = 'alive', runs = [], runId = PROPIO, jobs 
 
 const soloRearm = r => r.rearm && !r.stalled && !r.noPublicado && !r.published;
 const soloStall = r => !r.rearm && r.stalled && r.noPublicado && !r.published;
-const HAS_REPORT = /##\s*Métricas de proceso/;   // copia del detector, solo para el aserto de cadena
+// Copia del detector (AP-161), solo para el aserto de cadena: ningún texto del step casa NINGUNO.
+const DETECTOR = [/^ {0,3}##[ \t]+Métricas de proceso/m, /^ {0,3}##[ \t]+Ledger de valor por proceso/m, /^ {0,3}##[ \t]+Matriz de calidad/m];
+const casaDetector = c => DETECTOR.some(re => re.test(c));
 
 const BANCO = [
   ['(a) [talla-pre] y sesión viva ⇒ re-arm con marcador, sin stalled',
@@ -119,10 +130,10 @@ const BANCO = [
     { comments: [TALLA_PRE], kind: 'instant' }, soloStall],
   ['(d-bis) kind=ilegible ⇒ re-arm (solo la firma instantánea completa lo impide)',
     { comments: [TALLA_PRE], kind: 'ilegible' }, soloRearm],
-  ['(e) informe con `## Métricas de proceso` como encabezado ⇒ published=true, camino actual',
+  ['(e) informe con los tres encabezados (AP-161) ⇒ published=true, camino actual',
     { comments: [TALLA_PRE, INFORME] }, r => r.published && !r.rearm && !r.stalled
       && r.comments.some(c => /<!--\s*audit-verdict:\s*clean\s*-->/.test(c))],
-  ['(j) informe con `## Métricas de proceso` que arrastra el marcador audit-parcial ⇒ no publicado ⇒ re-arm (el informe final no lo lleva)',
+  ['(j) informe con los tres encabezados que arrastra el marcador audit-parcial ⇒ no publicado ⇒ re-arm (el informe final no lo lleva)',
     { comments: [TALLA_PRE, INFORME_CON_MARCADOR] }, soloRearm],
 ];
 
@@ -172,6 +183,52 @@ const BANCO_VIVOS = [
 ];
 BANCO.push(...BANCO_VIVOS);
 
+// AP-161 (central#429): informe publicado = tres bloques anclados en UN comentario.
+const rearmTxt = r => r.comments.find(c => /<!--\s*audit-rearm-auto\s*-->/.test(c)) || '';
+const stallTxt = r => r.comments.find(c => /<!--\s*informe-no-publicado\s*-->/.test(c)) || '';
+const nombraFaltan = (t, ...bloques) => bloques.every(b => t.includes(b));
+const LEDGER_N = 'el ledger de valor por proceso';
+const MATRIZ_N = 'la matriz de calidad';
+const BANCO_AP161 = [
+  ['AP-161 (a) un comentario con los tres encabezados ⇒ publicado',
+    { comments: [TALLA_PRE, INFORME] }, publicado],
+  ['AP-161 (b) solo `## Métricas de proceso` ⇒ incompleto ⇒ re-arm que nombra ledger y matriz y pide `gh api`',
+    { comments: [TALLA_PRE, INFORME_SOLO_METRICAS] }, r => soloRearm(r)
+      && nombraFaltan(rearmTxt(r), 'incompleto', LEDGER_N, MATRIZ_N) && /gh api/.test(rearmTxt(r)) && /no en el tracking comment/.test(rearmTxt(r))],
+  ['AP-161 (b-bis) métricas y ledger sin matriz ⇒ re-arm que nombra solo la matriz',
+    { comments: [TALLA_PRE, { body: METRICAS + '\n\n' + LEDGER }] }, r => soloRearm(r)
+      && nombraFaltan(rearmTxt(r), MATRIZ_N) && !rearmTxt(r).includes(LEDGER_N)],
+  ['AP-161 (c) los tres encabezados repartidos en dos comentarios ⇒ incompleto ⇒ re-arm',
+    { comments: [TALLA_PRE, INFORME_SOLO_METRICAS, { body: LEDGER + '\n\n' + MATRIZ }] }, r => soloRearm(r)
+      && nombraFaltan(rearmTxt(r), LEDGER_N, MATRIZ_N)],
+  ['AP-161 (c-bis) «los que faltan» salen del ÚLTIMO comentario con métricas',
+    { comments: [TALLA_PRE, { body: METRICAS + '\n\n' + LEDGER }, INFORME_SOLO_METRICAS] }, r => soloRearm(r)
+      && nombraFaltan(rearmTxt(r), LEDGER_N, MATRIZ_N)],
+  ['AP-161 (d) un `audit-parcial` con los tres encabezados no cuenta (ni para publicado ni para «faltan») ⇒ re-arm de «sin informe»',
+    { comments: [TALLA_PRE, { body: '<!-- audit-parcial: metricas -->\n' + INFORME.body }] }, r => soloRearm(r)
+      && /sin informe/.test(rearmTxt(r)) && !/incompleto/.test(rearmTxt(r))],
+  ['AP-161 (d-bis) parcial con los tres tras un informe incompleto ⇒ «faltan» calculado sobre el informe, no sobre el parcial',
+    { comments: [TALLA_PRE, INFORME_SOLO_METRICAS, { body: '<!-- audit-parcial: final -->\n' + INFORME.body }] }, r => soloRearm(r)
+      && nombraFaltan(rearmTxt(r), LEDGER_N, MATRIZ_N)],
+  ['AP-161 (e) encabezados citados en mitad de línea ⇒ no cuentan ⇒ re-arm de «sin informe»',
+    { comments: [TALLA_PRE, { body: 'El informe lleva `## Métricas de proceso`, `## Ledger de valor por proceso` y `## Matriz de calidad`.' }] },
+    r => soloRearm(r) && /sin informe/.test(rearmTxt(r))],
+  ['AP-161 (e-bis) métricas ancladas y ledger/matriz solo en mitad de línea ⇒ incompleto',
+    { comments: [TALLA_PRE, { body: METRICAS + '\nVer `## Ledger de valor por proceso` y ## Matriz de calidad abajo.' }] },
+    r => soloRearm(r) && nombraFaltan(rearmTxt(r), LEDGER_N, MATRIZ_N)],
+  ['AP-161 (f) incompleto con `audit-rearm-auto` ya gastado ⇒ stalled',
+    { comments: [TALLA_PRE, REARM, INFORME_SOLO_METRICAS] }, r => soloStall(r)],
+  ['AP-161 (h) el `stalled` por informe incompleto dice «informe incompleto: falta …», no «sin informe»',
+    { comments: [TALLA_PRE, REARM, INFORME_SOLO_METRICAS] }, r => soloStall(r)
+      && /informe incompleto: falta el ledger de valor por proceso y la matriz de calidad/.test(stallTxt(r))
+      && !/sin informe/i.test(stallTxt(r))],
+  ['AP-161 (h-bis) incompleto y kind=instant ⇒ stalled con texto de incompleto',
+    { comments: [TALLA_PRE, INFORME_SOLO_METRICAS], kind: 'instant' }, r => soloStall(r) && /informe incompleto/.test(stallTxt(r))],
+  ['AP-161 (i) incompleto con un anterior vivo sobre el panel ⇒ no se evalúa (AP-160)',
+    { comments: [TALLA_PRE, INFORME_SOLO_METRICAS], runs: [vivo(400)] }, nada],
+];
+BANCO.push(...BANCO_AP161);
+
 const rojos = [];
 for (const [nombre, input, ok] of BANCO) {
   let r;
@@ -193,9 +250,14 @@ try {
   // (h) tras el stall del 2.º fallo, un re-arm humano que muere sin informe sigue sin auditoria-completa.
   const ter = await caso({ comments: [TALLA_PRE, ...a.comments.map(body => ({ body })), ...seg.comments.map(body => ({ body }))] });
   if (ter.published || !ter.stalled) rojos.push(`(h) panel con [re-arm, informe-no-publicado] sin informe ⇒ debía stallear sin auditoria-completa: obtenido ${JSON.stringify(ter)}`);
-  const emitidos = [...d.comments, ...a.comments, ...seg.comments];
-  const fuga = emitidos.filter(c => HAS_REPORT.test(c));
-  if (fuga.length) rojos.push(`(i) un comentario del post-step contiene la cadena de HAS_REPORT: ${JSON.stringify(fuga)}`);
+  // AP-161 (g): ni el re-arm ni el `stalled` del camino «incompleto» casan el detector, y re-alimentados no publican.
+  const inc = await caso({ comments: [TALLA_PRE, INFORME_SOLO_METRICAS] });
+  const inc2 = await caso({ comments: [TALLA_PRE, INFORME_SOLO_METRICAS, ...inc.comments.map(body => ({ body }))] });
+  if (!soloStall(inc2)) rojos.push(`AP-161 (g) [incompleto, re-arm del step] ⇒ debía stallear: obtenido ${JSON.stringify(inc2)}`);
+  const inst = await caso({ comments: [TALLA_PRE, INFORME_SOLO_METRICAS], kind: 'instant' });
+  const emitidos = [...d.comments, ...a.comments, ...seg.comments, ...inc.comments, ...inc2.comments, ...inst.comments];
+  const fuga = emitidos.filter(casaDetector);
+  if (fuga.length) rojos.push(`(i)/AP-161 (g) un comentario del post-step casa el detector: ${JSON.stringify(fuga)}`);
 } catch (e) { rojos.push(`cadena: excepción ${e.message}`); }
 
 // AP-160 (j): dos runs en el post-step a la vez sobre el mismo estado ⇒ exactamente uno actúa.
@@ -220,4 +282,4 @@ try {
 } catch (e) { rojos.push(`AP-160 (j): excepción ${e.message}`); }
 
 if (rojos.length) { console.error('CHECK-AUDIT-POSTEP ROJO:'); rojos.forEach(e => console.error('  - ' + e)); process.exit(1); }
-console.log(`check-audit-postep verde: ${BANCO.length} casos + 4 de cadena + 2 de concurrencia del post-step de auditoría (AP-127, AP-160).`);
+console.log(`check-audit-postep verde: ${BANCO.length} casos + 5 de cadena + 2 de concurrencia del post-step de auditoría (AP-127, AP-160, AP-161).`);
