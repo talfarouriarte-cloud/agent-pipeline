@@ -3777,6 +3777,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 
 **Enmienda (2026-12-01, AP-152, central#470).** El camino `ley` de `epic-merge` (PR del ADR con su ley, en consumidores con la clave `ley`) queda fuera de las dos cláusulas del criterio falsable y del GATE 2 de la Decisión 3, con estas puertas sustitutas: (1) «run de CI `success` en el head» ⇒ el check `ley.guardCheck` (por defecto `registro`, el ADR guard) en `success` sobre `pf.head.sha`; (2) «head = `reviewer-lgtm-sha` vigente con último veredicto `LGTM`» ⇒ «head = `sha=` del último veredicto `ley-revision: lgtm`» (o del fail-open `ley-revision-no-realizada`, con su línea de SHA) en N2 y en N1 sin hallazgos, y «label de merge posterior al último push» en N1 corregido y en N0. El merge sigue fijando el head (`pulls.merge({ …, sha })`). El resto de AP-139 no cambia, ni para los demás PRs.
 
+**Enmienda (2026-12-01, AP-162, central#487).** Decisión 1: `<sha40>` deja de ser `pull_request.head.sha` del evento del job y pasa a ser el head REAL leído con `pulls.get` al arrancar el job (output `head` del step «Head real del PR (AP-162)», que va antes del checkout; si la lectura falla, el del evento, con aviso). Es también el árbol que la sesión lee (`ref` del `Checkout`) y el SHA que se le da en el prompt. Igual en el `sha=` del veredicto del revisor de ley (AP-152). El resto de AP-139 no cambia: un head que se mueve DURANTE la sesión deja el LGTM sin valor como hoy. Ver AP-162.
+
 **Fecha.** 2026-11-04.
 
 ## AP-140 — Steward semanal de la suite de tests: `suite-steward.yml` (métricas deterministas + sesión que propone), `suite-metricas.cjs`, labels `suite-salud`/`suite-limpieza`, revisión inicial fuerte (2026-11-04)
@@ -4411,6 +4413,8 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 
 **Criterio falsable (30 días, asesoramiento).** 0 veredictos REVIEW cuyo único hallazgo sea la falta del marcador del head en un PR cuyo diff desde el último marcador era inerte; 0 LGTM del cap NITS sobre un head con CI completado en rojo o sin marcador válido; al menos un LGTM del cap en el periodo; 0 marcadores heredados sobre un diff que tocaba un test o un fichero de la selección; banco verde.
 
+**Enmienda (2026-12-01, AP-162, central#487).** Decisión 4, precondición del cap: el head real de `nitscap_pre` se compara con el head resuelto al arrancar el job (output del step «Head real del PR (AP-162)»), no con el del payload del evento. Un payload viejo deja de vetar el cap; un head movido entre los dos steps lo sigue vetando. `nitscap` mide la vigencia del cap sobre ese mismo head. Ver AP-162.
+
 **Fecha.** 2026-12-01.
 
 ## AP-159 — Lint determinista del body del issue antes de la sesión del Critic (2026-12-01)
@@ -4489,5 +4493,31 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 **Términos de AP-099.** Instrumento de (b): sin ledger no hay coste por punto. Coste: como mucho un re-arm del Auditor por panel mientras no aplique el punto 1.
 
 **Criterio falsable (30 días).** 0 paneles con `auditoria-completa` cuyo informe no tenga los tres bloques en un comentario; cobertura de la serie de coste por punto = 100 % de los paneles cerrados; re-arms por informe incompleto ≤ 1 de cada 10 paneles; banco verde.
+
+**Fecha.** 2026-12-01.
+
+## AP-162 — El Reviewer revisa el head real del PR, no el del payload del evento: step `head` antes del checkout en `review` y `ley-revision`; enmienda AP-139 Decisión 1 y AP-158 (2026-12-01)
+
+**Contexto.** central#487. Ruling de la revisión mensual del 2026-12-01, fuera de ciclo, posición 41, corregido tras la ronda 1 de la crítica (LGTM en la ronda 2). Los jobs `review` y `ley-revision` de `reviewer.yml` tomaban el SHA a revisar del payload (`PR_HEAD`, «PR HEAD SHA» del prompt, `headSha` de los post-steps, `sha=` del revisor de ley). El payload se fija cuando ocurre el evento y el run arranca después. En central PR #484 el evento llevaba `e860807`, el post-step del Creator publicó el commit de workflows `ee62c01` dos segundos después («Push residual con token de workflows»), el Reviewer arrancó 40 s más tarde y revisó `e860807`: `lgtm` no vigente (AP-139), espera y segunda sesión. Igual en PR #486 (`lgtm` sobre `3b561fc` con head `4d51648`, `watchdog-turn-relaunch` y segunda sesión). Dos de dos PRs del central con commit de workflows.
+
+**Decisión.**
+1. **Head real, resuelto una vez.** Step «Head real del PR (AP-162)» (`id: head`), tras el `gate` y antes de cualquier uso del SHA, en los dos jobs, con el mismo script literal: lee el PR con `pulls.get` y expone `head` (SHA de 40). Si la lectura falla o no trae un SHA válido, `head` = el del payload, con `core.warning`. Es el ÚNICO step de los dos jobs que lee el SHA del payload. No es `continue-on-error`: un output vacío sacaría el checkout por defecto sin aviso.
+2. **El árbol de trabajo es el del head real.** El `Checkout` de `review` (antes sin `ref:`, es decir, el merge commit del evento) pasa a `ref: ${{ steps.head.outputs.head }}`, con `fetch-depth: 0`. El de `ley-revision` cambia su `ref` al mismo output. La sesión lee con `Read` los ficheros del commit al que se ata el LGTM. Consecuencia asumida: el `docs/decisions.md` que el Reviewer lee del árbol es el de la rama del PR, no el fusionado con la base; lo nuevo de la base lo da «Hechos de la base» (AP-094), que sigue calculando `merge-base(PR_HEAD, origin/<base>)`, y los mandatos llegan por el graft (AP-009).
+3. **Ese output sustituye al SHA del payload en el resto del job:** `PR_HEAD` de «Hechos de la base», «PR HEAD SHA» del prompt, la lectura de CI (`leerCiHead({ sha })`; con `HEAD_SHA` vacío, `leerCiHeadPr` como antes), la vigencia del cap en `nitscap`, el `headSha` del post-step «Materializar estado del Reviewer» (veredicto por head de AP-025, `reviewer-lgtm-sha` de AP-139, comentario «`lgtm` materializado sobre…», marcadores de relanzamiento), y en `ley-revision` el «PR HEAD SHA», el `sha=` de las dos cabeceras del veredicto y el `HEAD_SHA` de su post-step. En `nitscap_pre` la condición «head real ≠ head del evento ⇒ `ok=false`» compara contra el output: un payload viejo deja de vetar el cap.
+4. **Sin cambio** si el head se mueve **durante** la sesión: el LGTM vale para el SHA revisado y lo demás lo resuelve AP-139 como hoy.
+5. **Banco.** `scripts/check-reviewer-head.mjs` (nuevo, piggyback de `check-embedded-js.mjs`), sobre los scripts embebidos reales: (a) payload A y `pulls.get` B ⇒ output B en los dos jobs, y el post-step de estado con ese output publica `reviewer-lgtm-sha: B` y pone `lgtm`; (b) `pulls.get` falla o sin SHA válido ⇒ output A con warning; (c) payload y real iguales ⇒ output A y marcador sobre A; (e) en los dos jobs `head` precede al `Checkout` del PR y su `ref` es el output; (f) ninguna referencia a `github.event.pull_request.head.sha` ni a `context.payload.pull_request.head.sha` fuera de `head`, ningún uso de `steps.head` antes de él, y cada consumidor del punto 3 lee el output; las costuras llevan auto-ejercicio por mutación. (d) vive en `scripts/check-nitscap.mjs`, el banco que ya ejecuta `nitscap_pre`: payload A, real B = resuelto, marcador y CI en orden sobre B ⇒ `ok=true`; real distinto del resuelto ⇒ `ok=false`. Costuras adaptadas: `check-ley-revision.mjs` (cabecera literal con `steps.head.outputs.head`), `check-enmiendas.mjs` (post-step con `HEAD_SHA`) y `check-ci-head.mjs` (con `HEAD_SHA`, lee ese SHA sin `pulls.get`).
+
+**Decisiones del Creator declaradas.**
+- *Step propio y no dentro del `gate`*: el `gate` corre en cada evento, también en los que no revisan; el step `head` solo con `run == 'true'`. El `gate` conserva `pr.head?.sha` en el marcador `review-diferida` (deduplica avisos de una convocatoria diferida; no es el SHA revisado).
+- *Post-step sin head resuelto* (step `head` caído por un error no capturado): «Materializar estado» avisa y no materializa nada; el Watchdog recoge el PR. No se cae al SHA del payload, que es justo lo que este AP retira.
+- *`PR BASE SHA` del prompt* sigue siendo el del payload: no es objeto del ruling y lo vigente de la base lo da «Hechos de la base».
+
+**Qué NO.** No cambia el orden del post-step del Creator ni cuándo se marca `ready`. No añade deduplicación de veredictos por head (central#434, cerrada). No toca `epic-merge` ni el relanzamiento del Watchdog. Formato de `reviewer-lgtm-sha` y de `ley-revision … sha=` sin cambios; cambia solo qué SHA llevan. Superficie `workflow_call` sin cambios. Labels nuevas: cero.
+
+**Riesgos declarados.** (a) Ventana residual: un push entre el `pulls.get` del step `head` y el arranque de la sesión (segundos) se comporta como hoy un push durante la sesión (AP-139). (b) El Reviewer ya no ve en el árbol lo que la base ha mergeado después de la rama del PR; lo cubre «Hechos de la base» para `*decisions*.md`, y el contraste con el resto de la base no cambia respecto a una rama sin actualizar.
+
+**Términos de AP-099.** (b): una sesión del Reviewer y unos 8 min de espera por PR afectado; hoy, todo PR del central con commit de workflows.
+
+**Criterio falsable (30 días, central y asesoramiento).** 0 comentarios `watchdog-turn-relaunch` del tipo «LGTM sobre X, head Y» en los que Y ya era el head del PR cuando arrancó el run del Reviewer que revisó X; 0 PRs del central con commit de workflows que necesiten una segunda sesión del Reviewer sin cambios entre las dos; banco verde.
 
 **Fecha.** 2026-12-01.
