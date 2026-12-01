@@ -112,6 +112,8 @@ conRepo({ indice: [1] }, (d) => {
   check(r.rojos.length === 0 && reglas(r.avisos, 'A1').length === 1, '(e) DoD «≤ 5 %» sin `verificador:` ⇒ aviso, no rojo');
   const cont = L.lint(BIEN.replace('- banco verde', '- cobertura ≤ 5 %\n  verificador: Auditor'));
   check(reglas(cont.avisos, 'A1').length === 0, '(e) `verificador:` en la continuación del mismo ítem ⇒ sin aviso');
+  const sub = L.lint(BIEN.replace('- banco verde', '- cobertura ≤ 5 %\n  - verificador: Auditor'));
+  check(reglas(sub.avisos, 'A1').length === 0, '(e) `verificador:` en una sub-viñeta del mismo ítem ⇒ sin aviso');
 }
 {
   const r = L.lint(BIEN.replace('pre-épica: verde — ya aparece', 'pre-épica: verde — `grep -n campo src/a.ts:123` lo muestra'));

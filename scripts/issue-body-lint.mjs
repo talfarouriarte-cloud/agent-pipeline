@@ -49,7 +49,7 @@ const HEAD = /^(#{1,6})\s/;
 const INV_LINE = /^[ \t]*(?:[-*+][ \t]+|\d+[.)][ \t]+)?(?:\*\*|__)?I(\d+)\b/;
 const PRE_EPICA = /^[ \t]*pre-[eé]pica:\s*(rojo|verde)\b/i;
 const NA = /<!--\s*invariantes-na\b[^>]*-->/;
-const ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/;
+const ITEM = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+/;
 const NUMERICA = /(?:[≤≥]|<=?|>=?)\s*[-−]?\d|\d\s*%/;
 const ANCLA_LINEA = /[\w./-]+\.\w+:\d+\b|(?:^|[\s`'"(])(?::\d+)\b/;
 const FIN_DE_ADR = /al final de/i;
@@ -127,7 +127,9 @@ export function lint(body, { adrLint = null } = {}) {
     for (const x of sec) {
       if (x.fence) { if (item) item.ls.push(x); continue; }
       const m = x.t.match(ITEM);
-      if (m) { cerrar(); item = { ls: [x] }; continue; }
+      // Una sub-viñeta (más sangría que su ítem) es parte del mismo ítem.
+      if (m && item && m[1].length > item.sangria) { item.ls.push(x); continue; }
+      if (m) { cerrar(); item = { sangria: m[1].length, ls: [x] }; continue; }
       if (item && (/^[ \t]+\S/.test(x.t) || !x.t.trim())) { item.ls.push(x); continue; }
       cerrar();
     }
