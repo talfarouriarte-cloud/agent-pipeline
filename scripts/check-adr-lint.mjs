@@ -638,6 +638,16 @@ for (const [mal, txt] of [[{ desde: '374' }, 'ley.desde "374" no es un número d
   [{ temasNivel2: 'motor-*' }, 'ley.temasNivel2 "motor-*" no es una lista'], [{ guardCheck: 1 }, 'ley.guardCheck 1 no es una cadena'], [{ dir: 5 }, 'ley.dir 5 no es una ruta']])
   caso(`ley·(w) ${JSON.stringify(mal)} ⇒ exit 2`, conDir(() => dirRepo(DIR_BASE, { cfg: { ley: { dir: LEYD, desde: 374, ...mal } } }),
     d => ({ ...exec(d, LINT), esperaCode: 2, esperaMsg: txt })));
+// La copia de adr-lint tapa a leyError en todas sus rutas: el de adr-registro
+// solo corre en los otros consumidores de loadConfig. adr-index debe dar el
+// mismo texto que adr-lint para cada clave mal formada (AP-151 §1).
+for (const mal of [{ dir: undefined }, { desde: undefined }, { desde: '374' }, { desde: 0 }, { temasNivel2: 'motor-*' }, { guardCheck: 1 }, { dir: 5 }])
+  caso(`ley·(w) adr-index ${Object.entries(mal).map(([k, v]) => `${k}=${JSON.stringify(v) ?? 'ausente'}`).join()} ⇒ exit 2, mismo texto que adr-lint`, conDir(() => dirRepo(DIR_BASE, { cfg: { ley: { dir: LEYD, desde: 374, ...mal } } }), d => {
+    const l = exec(d, LINT), i = exec(d, V('adr-index.mjs'));
+    const msg = (r, p) => r.out.trim().startsWith(p) ? r.out.trim().slice(p.length) : null;
+    const ml = msg(l, 'ADR-LINT ERROR: '), mi = msg(i, 'ADR-INDEX ERROR: ');
+    return { ...i, code: ml && ml === mi ? i.code : -1, out: `${i.out}\n(adr-lint: ${l.out.trim()})`, esperaCode: 2, esperaMsg: 'adr-lint.config.json: ley' };
+  }));
 casos.push({ r: run('ley·(w) volúmenes · desde "374" ⇒ exit 2 (validada sin el parser)', { cfg: { ...CFG, ley: { dir: LEYD, desde: '374' } } }),
   esperaCode: 2, esperaMsg: 'ADR-LINT ERROR: adr-lint.config.json: ley.desde "374" no es un número de ADR' });
 ley('(x) rectificación nueva sin tocar la ley ⇒ rojo L3 con su id', { adrs: { 374: adrLey(374, { nivel: 0 }) } },

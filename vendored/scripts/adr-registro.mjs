@@ -80,8 +80,11 @@ export function normalizeConfig(raw = {}) {
 
 // Clave `ley` (central#469, AP-151): `{ dir, desde, temasNivel2?, guardCheck? }`,
 // solo con layout "dir". Devuelve el mensaje de error o null. adr-lint repite
-// el predicado en la ruta de volúmenes, que no carga este módulo (mismo patrón
-// que duplicadosHeredados): mismo texto en los dos caminos.
+// el predicado en su nivel superior, para cualquier layout (la ruta de
+// volúmenes no carga este módulo; mismo patrón que duplicadosHeredados), así
+// que en adr-lint su copia tapa a esta: aquí solo corre para adr-index,
+// adr-migrate, adr-equiv y adr-append-merge. Mismo texto en los dos sitios;
+// el banco lo compara con adr-index (check-adr-lint, ley·(w)).
 export function leyError(ley, layout) {
   const m = s => `adr-lint.config.json: ley${s}`;
   if (ley === null || typeof ley !== 'object' || Array.isArray(ley)) return m(` ${JSON.stringify(ley)} no es un objeto { dir, desde, temasNivel2?, guardCheck? }`);
