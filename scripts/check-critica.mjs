@@ -22,6 +22,8 @@
 // Costuras: la copia `copia-gate` del gate es literal a la del módulo;
 // `scripts/critica.cjs` idéntico a `vendored/scripts/critica.cjs`; el detector
 // del Watchdog carga el módulo y usa las tres funciones.
+// AP-150 (central#471): casos (k)–(m) de la puerta de ley sobre el gate real
+// (retención, orden tras la crítica, fallo de lectura ⇒ arma, `critica-na`).
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
 import { readFileSync, existsSync } from 'fs';
 import { resolve } from 'path';
@@ -50,9 +52,9 @@ const post = cargarStep(postSrc, 'critic-post');
 // ── Mundo en memoria ──────────────────────────────────────────────────────────
 let nextId = 1;
 const com = (body, { assoc = 'OWNER', login = 'propietario' } = {}) => ({ id: nextId++, body, author_association: assoc, user: { login } });
-function mundo({ issues = {}, comentarios = [] } = {}) {
-  // issues: { [n]: { labels: [...], body } }
-  const w = { issues: JSON.parse(JSON.stringify(issues)), comentarios: [...comentarios], creados: [], añadidas: [], quitadas: [], fallaGet: new Set() };
+function mundo({ issues = {}, comentarios = [], contenidos = {}, prs = [] } = {}) {
+  // issues: { [n]: { labels: [...], body } }; contenidos: { [ruta]: texto | [entradas] } (API de contenidos, AP-150)
+  const w = { issues: JSON.parse(JSON.stringify(issues)), comentarios: [...comentarios], creados: [], añadidas: [], quitadas: [], fallaGet: new Set(), contenidos, prs, fallaContenido: false, warnings: [] };
   const get = (n) => { if (w.fallaGet.has(n) || !w.issues[n]) throw new Error(`404 #${n}`); return w.issues[n]; };
   w.github = {
     paginate: async (fn, p) => (await fn(p)).data,
@@ -64,17 +66,26 @@ function mundo({ issues = {}, comentarios = [] } = {}) {
         removeLabel: async (p) => { const i = get(p.issue_number); if (!i.labels.includes(p.name)) throw new Error('404 label'); i.labels = i.labels.filter((l) => l !== p.name); w.quitadas.push(`${p.issue_number}:${p.name}`); return { data: [] }; },
         createComment: async (p) => { const c = com(p.body); w.comentarios.push(c); w.creados.push({ n: p.issue_number, body: p.body }); return { data: c }; },
       },
+      repos: {
+        getContent: async (p) => {
+          if (w.fallaContenido) throw Object.assign(new Error('500'), { status: 500 });
+          const v = w.contenidos[p.path];
+          if (v === undefined) throw Object.assign(new Error('404'), { status: 404 });
+          return { data: Array.isArray(v) ? v : { content: Buffer.from(v).toString('base64'), encoding: 'base64' } };
+        },
+      },
+      pulls: { list: async () => ({ data: w.prs }) },
     },
   };
   return w;
 }
-const coreDe = (out) => ({ setOutput: (k, v) => { out[k] = String(v); }, notice() {}, warning() {}, info() {}, setFailed: (m) => { out.failed = m; } });
+const coreDe = (out, w = null) => ({ setOutput: (k, v) => { out[k] = String(v); }, notice() {}, warning: (m) => { if (w) w.warnings.push(String(m)); }, info() {}, setFailed: (m) => { out.failed = m; } });
 const O = { owner: 'o', repo: 'r' };
 
 async function correrGate(w, n, armBody) {
   const out = {};
   const i = w.issues[n];
-  await gate({ github: w.github, context: { repo: O, payload: { issue: { number: n, body: i.body, labels: i.labels.map((name) => ({ name })) }, comment: { body: armBody } } }, core: coreDe(out) });
+  await gate({ github: w.github, context: { repo: O, payload: { issue: { number: n, body: i.body, labels: i.labels.map((name) => ({ name })) }, comment: { body: armBody } } }, core: coreDe(out, w) });
   return out;
 }
 async function correrPost(w, n, ronda) {
@@ -200,6 +211,56 @@ const arms = (w) => w.creados.filter((c) => C.esArm(c.body));
   w = mundo({ issues: { 17: { labels: ['mensual:aprobada'], body: 'x' } } });
   o = await correrGate(w, 17, '@claude');
   check(o.blocked === 'true' && w.creados.length === 0, 'gate: mensual:aprobada sin cola-mensual-arm ⇒ ignorado (AP-121)');
+}
+
+// ── Puerta de ley en el step (AP-150, central#471): casos (k)–(m) ───────────
+{
+  const LEYC = { 'adr-lint.config.json': JSON.stringify({ ley: { dir: 'ley', desde: 374 } }), 'ley/temas': [{ type: 'file', name: 'motor.md' }],
+    'ley/temas/motor.md': '# Motor\n\n- regla (ADR-300)\n\n## Dudas abiertas\n\n- ADR-380\n' };
+  // (k) retención ⇒ blocked, ley-pendiente, un comentario y ni stalled ni estado:*.
+  let w = mundo({ issues: { 60: { labels: ['cambia-calculo', 'critica:lgtm'], body: 'Implementa ADR-380' } }, contenidos: LEYC });
+  let o = await correrGate(w, 60, '@claude\n<!-- arm-de-cola -->');
+  check(o.blocked === 'true' && w.issues[60].labels.includes('ley-pendiente') && w.creados.length === 1
+    && /^<!-- ley-gate: ADR-380 -->$/m.test(w.creados[0].body) && /^<!-- arm-retenido: arm-de-cola -->$/m.test(w.creados[0].body)
+    && !w.añadidas.some((l) => /:(stalled|estado:)/.test(l)) && !w.añadidas.includes('60:critica:pendiente'),
+    'gate (k): cambia-calculo + ADR no recogido ⇒ blocked, ley-pendiente, un comentario con ley-gate + arm-retenido, sin stalled ni estado:*');
+  // (k) con critica-na (ronda 3 / fail-open) la puerta corre igual: cualquier pase.
+  w = mundo({ issues: { 61: { labels: ['cambia-calculo', 'critica-na'], body: 'ADR-380' } }, contenidos: LEYC });
+  o = await correrGate(w, 61, '@claude');
+  check(o.blocked === 'true' && w.issues[61].labels.includes('ley-pendiente'), 'gate (k): con critica-na la puerta también retiene (detrás de cualquier pase)');
+  // (k) ley recogida y ley-pendiente puesta ⇒ arma y quita la label.
+  w = mundo({ issues: { 62: { labels: ['cambia-calculo', 'critica:lgtm', 'ley-pendiente'], body: 'ADR-380' } },
+    contenidos: { ...LEYC, 'ley/derogaciones.md': '- ADR-380 deroga la regla 3' } });
+  o = await correrGate(w, 62, '@claude');
+  check(o.blocked === 'false' && !w.issues[62].labels.includes('ley-pendiente') && w.creados.length === 0, 'gate (k): la ley recoge el ADR ⇒ arma y quita ley-pendiente');
+  // (k) PR abierto claude/issue-<N>-* ⇒ arma (no corta trabajo empezado).
+  w = mundo({ issues: { 63: { labels: ['cambia-calculo', 'critica:lgtm'], body: 'ADR-380' } }, contenidos: LEYC, prs: [{ head: { ref: 'claude/issue-63-20261201-1000' } }] });
+  o = await correrGate(w, 63, '@claude');
+  check(o.blocked === 'false' && w.creados.length === 0, 'gate (k): PR abierto claude/issue-N-* ⇒ arma');
+  // (l) la puerta corre DESPUÉS de la crítica: sin critica:lgtm manda la crítica.
+  w = mundo({ issues: { 64: { labels: ['cambia-calculo'], body: 'ADR-380' } }, contenidos: LEYC });
+  o = await correrGate(w, 64, '@claude');
+  check(o.blocked === 'true' && w.añadidas.includes('64:critica:pendiente') && !w.issues[64].labels.includes('ley-pendiente')
+    && w.creados.length === 1 && /<!-- critica-gate -->/.test(w.creados[0].body) && !/ley-gate/.test(w.creados[0].body),
+    'gate (l): sin critica:lgtm manda la crítica (critica:pendiente, sin ley-pendiente)');
+  // (m) fallo de lectura ⇒ arma (fail-open) con warning.
+  w = mundo({ issues: { 65: { labels: ['cambia-calculo', 'critica:lgtm'], body: 'ADR-380' } }, contenidos: LEYC });
+  w.fallaContenido = true;
+  o = await correrGate(w, 65, '@claude');
+  check(o.blocked === 'false' && !w.issues[65].labels.includes('ley-pendiente') && w.warnings.some((m) => /puerta de ley: lectura fallida/.test(m)),
+    'gate (m): fallo de lectura de la ley ⇒ arma con warning (fail-open)');
+  // (m′) fallo parcial de la retención: addLabels sí, createComment no ⇒ arma y
+  // la label que puso esta ejecución sale (sin ley-pendiente en un issue armado).
+  w = mundo({ issues: { 67: { labels: ['cambia-calculo', 'critica:lgtm'], body: 'ADR-380' } }, contenidos: LEYC });
+  w.github.rest.issues.createComment = async () => { throw Object.assign(new Error('502'), { status: 502 }); };
+  o = await correrGate(w, 67, '@claude');
+  check(o.blocked === 'false' && w.añadidas.includes('67:ley-pendiente') && !w.issues[67].labels.includes('ley-pendiente')
+    && w.warnings.some((m) => /puerta de ley: no pude retener/.test(m)),
+    'gate (m′): createComment falla tras poner ley-pendiente ⇒ arma y quita la label (fail-open limpio)');
+  // Sin clave ley ⇒ arma sin leer la ley.
+  w = mundo({ issues: { 66: { labels: ['cambia-calculo', 'critica:lgtm'], body: 'ADR-380' } }, contenidos: { 'adr-lint.config.json': '{"layout":"dir"}' } });
+  o = await correrGate(w, 66, '@claude');
+  check(o.blocked === 'false' && w.creados.length === 0, 'gate: config sin clave ley ⇒ arma');
 }
 
 // ── Post-step de critic.yml (step real) ───────────────────────────────────────

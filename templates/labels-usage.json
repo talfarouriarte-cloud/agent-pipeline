@@ -16,7 +16,9 @@
     "critica:pendiente",
     "critica:hallazgos",
     "critica:lgtm",
-    "critica-na"
+    "critica-na",
+    "cambia-calculo",
+    "ley-pendiente"
   ],
   "epic-merge.yml": [
     "auditoria",
@@ -51,7 +53,8 @@
     "serial-activo",
     "stalled",
     "en-cola",
-    "pausa-cola"
+    "pausa-cola",
+    "ley-pendiente"
   ],
   "ci.yml": [
     "ci-verde",

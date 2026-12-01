@@ -4106,3 +4106,32 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 - Banco verde.
 
 **Fecha.** 2026-11-10.
+
+## AP-150 — Puerta de armado de ley: un issue `cambia-calculo` no arma si la ley de la rama por defecto no recoge su ADR; label `ley-pendiente` con vuelta determinista del Watchdog (2026-12-01)
+
+**Contexto.** central#471 (origen finplan ADR-373 D31 y decisión del propietario del 2026-11-30: el software se desarrolla contra la ley). Ruling mensual 2026-12-01, fuera de ciclo, posición 30, corregido tras las críticas de ronda 1 y 2; ronda 3 en LGTM. Hasta hoy era disciplina del Architect (regla 10 de `docs/agents/architect.md` de finplan). Depende de la posición 29 (central#469): la forma de la clave `ley` (`dir`, `desde`) de `adr-lint.config.json` es la suya.
+
+**Decisión.**
+1. **Módulo** `vendored/scripts/ley-gate.cjs`: `adrsCitados(texto, desde)` (título, body y sentinels; `ADR-NNN·R·k` cuenta como `ADR-NNN`; deduplicados y ordenados), `recogido(n, ficheros)` (en `temas/*.md` fuera de la sección «Dudas abiertas» —hasta el siguiente encabezado de nivel igual o mayor— o en `derogaciones.md`), `decidir({ labels, cfgLey, citados, recogidos, prAbierto })` (sin clave ⇒ arma; sin `cambia-calculo` ⇒ arma; PR abierto `claude/issue-<N>-*` ⇒ arma; si no, arma solo sin faltantes), `comentarioRetencion`, `marcadoresDe`, `leyTextoCompleto` y `leyEvaluar` (lecturas por la API de contenidos de la rama por defecto, solo las necesarias).
+2. **Gate.** En `check_critica` de `claude-code.yml`, detrás de CUALQUIER pase de la crítica (`critica:lgtm`, auditoría, `critica-na`, correctivo del Auditor, `epic-partial-relaunch`, `rearm:<origen>`). Corre antes del checkout: la lógica entra como copia literal de la sección `ley-gate-copia` (patrón `copia-gate`). Si no arma: `blocked`, label `ley-pendiente` y un comentario con `<!-- ley-gate: ADR-NNN[,…] -->` y `<!-- arm-retenido: <origen> -->`, cada uno en su línea, en CADA retención (así `critica.armRetenido` siempre encuentra la última); con el mismo conjunto que el último `ley-gate`, el comentario lleva solo los marcadores. Cuando arma, quita `ley-pendiente`. Sin `stalled` ni `estado:esperando-architect`. Fallo de lectura (API, config ilegible, clave mal formada, error al retener) ⇒ arma con `core.warning` (fail-open, decisión del propietario 2026-10-13). Si la retención falla después de poner `ley-pendiente` (p. ej. `createComment`), la ejecución quita la label que puso: un issue armado nunca queda con `ley-pendiente` y sin `arm-retenido`.
+3. **Vuelta en el Watchdog** (`watchdog.yml`, step `scan`, delante del Gate 0). Por issue abierto con `ley-pendiente`: hold (`pause-agents`, `pausa-cola`, `human-needed`) ⇒ nada; `leyEvaluar` o comentarios ilegibles ⇒ nada, con `core.warning`; la ley sigue sin el ADR ⇒ nada; arma ⇒ re-emite por PAT el último `arm-retenido` (`textoReemisionLey`: `<!-- <origen> -->`, `arm-reemitido: <origen>` y `<!-- ley-gate-reemitido -->`, no gasta cap) y quita la label; sin `arm-retenido` vigente ⇒ solo quita la label. Sin sesión, sin escalada. `issue-armed-no-pr` cede ante `ley-pendiente`.
+4. **Labels** `cambia-calculo` (la pone el Architect del consumidor) y `ley-pendiente` (gate/Watchdog). **Mandatos:** fila R de `critic.md` (solo con la clave `ley`: un issue que prescribe un cambio de regla de cálculo sin `cambia-calculo` es hallazgo, por contenido y no por rutas), «Puerta de ley» en `architect.md` § 7, párrafo en `watchdog.md` y filas en `protocol.md`.
+5. **Banco.** `scripts/check-ley-gate.mjs` (piggyback de `check-embedded-js.mjs`): (a)–(j) del módulo, (j2) costura de la copia y orden tras la crítica, (n)–(t) sobre el `scan` real, con (q) encadenado gate → gate → Watchdog. `scripts/check-critica.mjs`: (k) retención, `critica-na`, ley recogida con label puesta, PR abierto; (l) sin `critica:lgtm` manda la crítica; (m) fallo de lectura ⇒ arma; (m′) `createComment` falla tras poner la label ⇒ arma sin `ley-pendiente`; config sin clave ⇒ arma.
+
+**Decisiones del Creator declaradas.**
+- *404.* `adr-lint.config.json` ausente ⇒ sin clave (arma); `derogaciones.md` ausente ⇒ vacío; `<ley.dir>/temas` ausente o no directorio ⇒ fallo de lectura (arma en el gate, nada en el Watchdog).
+- *Sin ADR ≥ `desde` citado* con `cambia-calculo` ⇒ arma (no hay qué exigir) y no lee la ley.
+- *Orden en el Watchdog:* primero el arm y luego la retirada de la label: si el POST falla, la label se queda y el siguiente tick reintenta; si falla la retirada, el siguiente tick ve un arm posterior y solo la quita.
+
+**Qué NO.** No hay puerta en el post-step del Critic ni en `epic-merge` (la cubre el gate único). No se infiere `cambia-calculo` por rutas. No para trabajo en curso. No hay architect-resolve para esta espera. No edita la ley. No cambia la superficie `workflow_call`. Sin `pipeline-map` (no existe en el central, AP-149 § 5).
+
+**Términos de AP-099.** (a) Arrancar una épica contra una regla que la ley no recoge produce los correctivos de fidelidad que midió la auditoría de noviembre de asesoramiento. Coste en (b): lecturas de API por arm con `cambia-calculo` y por tick por issue retenido, sin sesión.
+
+**Criterio falsable (30 días desde la activación en asesoramiento).**
+- 0 sesiones del Creator arrancadas sobre un issue `cambia-calculo` cuyo ADR ≥ `desde` no estuviera en la ley de la base.
+- Toda retención `ley-pendiente` re-armada por el Watchdog en ≤ 2 ticks tras aterrizar la ley.
+- 0 sesiones de architect-resolve y 0 `human-needed` por `ley-pendiente`.
+- 0 retenciones sin `cambia-calculo`.
+- Banco verde.
+
+**Fecha.** 2026-12-01.
