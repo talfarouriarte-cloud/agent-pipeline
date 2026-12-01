@@ -56,7 +56,27 @@
 // (ejecutar antes de (c) y en cada turno que empuja, antes del cierre); y de
 // AP-154: `diff-incompleto` en `reviewer.md`, `creator.md`, `protocol.md` y
 // `CLAUDE.loop.md`.
+// Casos de AP-158 (central#448: herencia por diff inerte), con repos git reales
+// en temporales y etiquetas (h-*) propias; la letra es la del ruling:
+//  (h-a) diff `S..HEAD` solo de `.md` ⇒ republica sin ejecutar, «heredado de»;
+//  (h-b) toca un test (también borrado) ⇒ no hereda; (h-c) toca un `.ts`
+//        importado por un test ⇒ no; (h-d) solo un `.json` importado por un
+//        test ⇒ no; (h-e) `package.json` (y el resto de configuración de los
+//        tests, en cualquier nivel) ⇒ no; (h-f) fichero leído por ruta por un
+//        test (AP-157) ⇒ no; (h-g) `S` no ancestro ⇒ no; (h-h) hereda `rojo`
+//        como `rojo` y `tiempo-agotado` con su sufijo; (h-i) `--solo-heredar`
+//        sin herencia ⇒ 0 ejecuciones, 0 publicaciones, salida 0; (h-j) sin
+//        flag y sin herencia ⇒ ejecuta como antes; (h-k) marcador ya del head
+//        ⇒ no hereda; un `.ts` que ningún test alcanza ⇒ inerte.
+// Costura del post-step «Marcador related-tests heredado por estado (AP-158)»
+// de `claude-code.yml`, ejecutado con el cargador compartido: (pc-a) head
+// cambiado sin marcador ⇒ invoca con `--solo-heredar`, y el step va antes de
+// los convocantes del Reviewer; (pc-b) marcador del head ⇒ no invoca; (pc-c)
+// sin config ⇒ no invoca; (pc-d) fallo del script ⇒ aviso y sigue.
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { cargarStep } from './lib/github-script.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -530,6 +550,204 @@ for (const [caso, listas, re] of [
     const t = leer(p).replace(/\s+/g, ' ');
     ok(/leen por ruta un fichero del diff/.test(t) && t.includes('`listas`') && t.includes('AP-157'), `${p}: la selección incluye lecturas por ruta y \`listas\` (AP-157)`);
   }
+}
+
+// ── AP-158. Herencia por diff inerte, sobre repos git reales.
+{
+  const git = (d) => (...a) => execFileSync('git', a, { cwd: d, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const commit = (d, ficheros, borrar = []) => {
+    for (const [ruta, txt] of Object.entries(ficheros)) { mkdirSync(dirname(join(d, ruta)), { recursive: true }); writeFileSync(join(d, ruta), txt); }
+    for (const r of borrar) rmSync(join(d, r));
+    git(d)('add', '-A');
+    git(d)('-c', 'user.name=banco', '-c', 'user.email=banco@x', 'commit', '-q', '--allow-empty', '-m', 'c');
+    return git(d)('rev-parse', 'HEAD');
+  };
+  // `ran.cjs` deja rastro de cada ejecución del runner en `RAN.log` (fuera del repo).
+  const base = (extra = {}, conf = {}) => {
+    const d = fixture({});
+    const log = join(d, '..', `${d.split('/').pop()}-RAN.log`);
+    tmps.push(log);
+    git(d)('init', '-q', '-b', 'main');
+    const S = commit(d, {
+      '.claude/related-tests.json': JSON.stringify([{ dir: '.', runner: `node ran.cjs`, tests: 'src/**/*.test.ts', ...conf }]),
+      'ran.cjs': `require('fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');\n`,
+      'src/a.ts': "import cfg from './cfg.json';\nexport const a = cfg;\n",
+      'src/cfg.json': '{"x":1}\n',
+      'src/a.test.ts': "import { a } from './a';\n",
+      'src/lee.test.ts': "readFileSync(resolve(__dirname, '../docs/vigilado.md'));\n",
+      'src/suelto.ts': 'export const s = 1;\n',
+      'docs/vigilado.md': '# v\n',
+      'docs/libre.md': '# l\n',
+      'package.json': '{}\n',
+      'pkg/tsconfig.build.json': '{}\n',
+      ...extra,
+    });
+    return { d, S, log, ran: () => existsSync(log) };
+  };
+  const SHA_PREVIO = (S, resultado = 'verde', extra = '') => `<!-- related-tests: ${S} ${resultado} ejecutados=3 declarados=1${extra} -->\n\n**related-tests** · original\n- detalle-original`;
+  const conMarca = (S, resultado, extra) => [{ id: 1, body: 'tracking' }, { id: 2, body: SHA_PREVIO(S, resultado, extra) }];
+  const hereda = (d, S, cambio, borrar, resultado, extra) => {
+    const H = commit(d, cambio, borrar);
+    return { H, h: RT.heredar({ cwd: d, sha: H, comentarios: conMarca(S, resultado, extra), git: git(d) }) };
+  };
+  // (h-a)
+  {
+    const { d, S } = base();
+    const { H, h } = hereda(d, S, { 'docs/libre.md': '# l2\n', 'README.md': 'x\n' });
+    const m = RT.leerMarcador(h.body ?? '');
+    ok(h.hereda && m?.sha === H && m.resultado === 'verde' && m.ejecutados === 3 && m.declarados === 1, '(h-a) diff solo de `.md` ⇒ hereda con el SHA del head y las mismas cifras');
+    ok(h.body.includes(`heredado de \`${S.slice(0, 12)}\`: diff inerte`) && h.body.includes('`docs/libre.md`') && h.body.includes('detalle-original')
+      && h.body.split('\n').filter((l) => RT.MARCA_RE.test(l)).length === 1 && h.body.split('\n')[0] === RT.marcador(m), '(h-a) cuerpo: «heredado de», lista de ficheros, detalle original y un único marcador (el del head) en la línea 1');
+  }
+  // (h-b) test del diff, modificado o borrado.
+  {
+    const { d, S } = base();
+    ok(!hereda(d, S, { 'src/a.test.ts': "import { a } from './a';\n// x\n" }).h.hereda, '(h-b) toca un test ⇒ no hereda');
+    const b = base();
+    const r = hereda(b.d, b.S, {}, ['src/lee.test.ts']).h;
+    ok(!r.hereda && /test/.test(r.motivo), '(h-b) borra un test ⇒ no hereda');
+  }
+  { const { d, S } = base(); ok(!hereda(d, S, { 'src/a.ts': "import cfg from './cfg.json';\nexport const a = cfg; // y\n" }).h.hereda, '(h-c) toca un `.ts` importado por un test ⇒ no hereda'); }
+  { const { d, S } = base(); const r = hereda(d, S, { 'src/cfg.json': '{"x":2}\n' }).h; ok(!r.hereda && /selección/.test(r.motivo), '(h-d) toca solo un `.json` importado por un test ⇒ no hereda'); }
+  {
+    for (const f of ['package.json', 'pkg/tsconfig.build.json', 'pnpm-lock.yaml', 'sub/vitest.config.mts', '.claude/related-tests.json']) {
+      const { d, S } = base();
+      const cambio = f === '.claude/related-tests.json' ? { [f]: JSON.stringify([{ dir: '.', runner: 'node ran.cjs', tests: 'src/**/*.test.ts', prioridad: [] }]) } : { [f]: '{"y":1}\n' };
+      const r = hereda(d, S, cambio).h;
+      ok(!r.hereda && /configuración/.test(r.motivo), `(h-e) toca \`${f}\` ⇒ no hereda`);
+    }
+    const { d, S } = base({ 'listas/pool.json': '["x"]\n' }, { listas: [{ json: 'listas/pool.json', tests: ['src/a.test.ts'] }] });
+    ok(!hereda(d, S, { 'listas/pool.json': '["y"]\n' }).h.hereda, '(h-e) toca un JSON de `listas` ⇒ no hereda');
+  }
+  { const { d, S } = base(); ok(!hereda(d, S, { 'docs/vigilado.md': '# v2\n' }).h.hereda, '(h-f) toca un fichero leído por ruta por un test (AP-157) ⇒ no hereda'); }
+  {
+    const { d, S } = base();
+    git(d)('checkout', '-q', '-b', 'otra');
+    const X = commit(d, { 'docs/otra.md': 'o\n' });
+    git(d)('checkout', '-q', 'main');
+    const H = commit(d, { 'docs/libre.md': 'z\n' });
+    const r = RT.heredar({ cwd: d, sha: H, comentarios: conMarca(X), git: git(d) });
+    ok(!r.hereda && /ancestro/.test(r.motivo) && S, '(h-g) `S` no ancestro del head ⇒ no hereda');
+  }
+  {
+    const { d, S } = base();
+    const r = hereda(d, S, { 'docs/libre.md': 'r\n' }, [], 'rojo').h;
+    ok(r.hereda && RT.leerMarcador(r.body)?.resultado === 'rojo', '(h-h) hereda `rojo` como `rojo`');
+    const b = base();
+    const t = hereda(b.d, b.S, { 'docs/libre.md': 't\n' }, [], 'tiempo-agotado', ' diff-incompleto').h;
+    const mt = RT.leerMarcador(t.body ?? '');
+    ok(t.hereda && mt?.resultado === 'tiempo-agotado' && mt.diffIncompleto && !mt.tope, '(h-h) hereda `tiempo-agotado` con su sufijo `diff-incompleto`');
+  }
+  {
+    const { d, S } = base();
+    ok(hereda(d, S, { 'src/suelto.ts': 'export const s = 2;\n' }).h.hereda, '(h-k) un `.ts` que ningún test alcanza ⇒ inerte (la selección es vacía)');
+    const H = git(d)('rev-parse', 'HEAD');
+    const r = RT.heredar({ cwd: d, sha: H, comentarios: conMarca(H), git: git(d) });
+    ok(!r.hereda && r.yaDelHead, '(h-k) marcador ya del head ⇒ no hereda');
+  }
+  // (h-i)/(h-j) de punta a punta por `cli`, con API falsa.
+  const apiFalsa = (comentarios) => {
+    const llamadas = [];
+    const api = async (m, ruta, datos) => {
+      llamadas.push(m);
+      if (m === 'GET') return comentarios.map((c) => ({ ...c }));
+      if (m === 'PATCH') { comentarios.find((c) => ruta.endsWith(`/${c.id}`)).body = datos.body; return {}; }
+      if (m === 'POST') { const c = { id: comentarios.length + 1, body: datos.body }; comentarios.push(c); return c; }
+    };
+    return { api, llamadas, comentarios };
+  };
+  const mudo = { err: () => {}, out: () => {} };
+  {
+    const { d, S, ran } = base();
+    commit(d, { 'src/a.test.ts': "import { a } from './a';\n// z\n" });
+    const f = apiFalsa(conMarca(S));
+    const code = await RT.cli({ argv: ['--solo-heredar', '--pr', '7', '--base', 'main'], cwd: d, api: f.api, ...mudo });
+    ok(code === 0 && !ran() && !f.llamadas.some((m) => m !== 'GET') && f.comentarios[1].body === SHA_PREVIO(S), '(h-i) `--solo-heredar` sin herencia ⇒ 0 ejecuciones, 0 publicaciones, salida 0');
+  }
+  {
+    const { d, S, ran } = base();
+    git(d)('update-ref', 'refs/remotes/origin/main', S);
+    const H = commit(d, { 'src/a.ts': "import cfg from './cfg.json';\nexport const a = cfg; // j\n" });
+    const f = apiFalsa(conMarca(S));
+    // `origin/main` (no hay remoto en el temporal) se fija para el merge-base.
+    const code = await RT.cli({ argv: ['--pr', '7', '--base', 'main'], cwd: d, api: f.api, ...mudo });
+    const m = RT.leerMarcador(f.comentarios[1].body);
+    ok(code === 0 && ran() && m?.sha === H && m.resultado === 'verde' && m.ejecutados === 1 && !f.comentarios[1].body.includes('heredado de')
+      && f.llamadas.filter((x) => x === 'PATCH').length === 1, '(h-j) sin flag y sin herencia ⇒ ejecuta como antes y publica el marcador del head');
+    const H2 = commit(d, { 'docs/libre.md': 'j2\n' });
+    rmSync(join(d, '..', `${d.split('/').pop()}-RAN.log`), { force: true });
+    const code2 = await RT.cli({ argv: ['--pr', '7', '--base', 'main'], cwd: d, api: f.api, ...mudo });
+    const m2 = RT.leerMarcador(f.comentarios[1].body);
+    ok(code2 === 0 && !ran() && m2?.sha === H2 && f.comentarios[1].body.includes(`heredado de \`${H.slice(0, 12)}\``), '(h-a) por `cli`: push de docs tras el marcador ⇒ hereda sin ejecutar y edita el mismo comentario');
+    const code3 = await RT.cli({ argv: ['--solo-heredar', '--pr', '7', '--base', 'main'], cwd: d, api: f.api, ...mudo });
+    ok(code3 === 0 && !ran() && RT.leerMarcador(f.comentarios[1].body)?.sha === H2, '(h-k) `--solo-heredar` con el marcador ya del head ⇒ no toca nada');
+  }
+  ok(RT.args(['--solo-heredar']).soloHeredar === true && RT.args([]).soloHeredar === false, '(h-i) `args()` reconoce `--solo-heredar`');
+}
+
+// ── AP-158. Costura del post-step de claude-code.yml.
+{
+  const wf = yaml.load(readFileSync('.github/workflows/claude-code.yml', 'utf8'));
+  const NAME = 'Marcador related-tests heredado por estado (AP-158)';
+  let pasos = [];
+  for (const j of Object.values(wf.jobs)) if ((j.steps ?? []).some((s) => s.name === NAME)) pasos = j.steps;
+  const i = pasos.findIndex((s) => s.name === NAME);
+  const idx = (n) => pasos.findIndex((s) => s.name === n);
+  const step = pasos[i];
+  ok(!!step, 'costura AP-158: el post-step existe en claude-code.yml');
+  const convocantes = ['Materializar review en la apertura del PR (open-review-failsafe)', "Auto-label based on Creator's closing tag", 'Re-review por estado de rama (post-step determinista)'];
+  ok(i > idx('Push residual con token de workflows (post-sesión)') && idx('Push residual con token de workflows (post-sesión)') > idx('Run Claude Code')
+    && convocantes.every((n) => idx(n) > i), '(pc-a) el post-step va tras la sesión y el push residual y antes de todo convocante del Reviewer');
+  ok(step?.['continue-on-error'] === true && /steps\.pr_head_before\.outputs\.sha != ''/.test(step?.if ?? '') && /steps\.rescate\.outputs\.wip != 'true'/.test(step?.if ?? '')
+    && step?.env?.RT_TOKEN === '${{ github.token }}', '(pc-a) fail-open, solo en contexto PR, cede al WIP del rescate y usa el token del job');
+  const run = cargarStep(step?.with?.script ?? '', 'rt_herencia');
+  const HEAD = 'b'.repeat(40);
+  const caso = async ({ config = true, head = HEAD, before = 'a'.repeat(40), local = HEAD, comentarios = [], draft = false, status = 0, lanza = false } = {}) => {
+    const w = { spawns: [], warnings: [], notices: [] };
+    const fsFalso = { existsSync: (p) => (p.endsWith('.claude/related-tests.json') ? config : p.endsWith('scripts/related-tests.mjs')) };
+    const cpFalso = {
+      execFileSync: () => `${local}\n`,
+      spawnSync: (cmd, a, o) => { w.spawns.push({ cmd, a, token: o.env.GH_TOKEN }); if (lanza) throw new Error('spawn roto'); return { status, stdout: status === 0 ? '' : '', stderr: 'x' }; },
+    };
+    const github = {
+      paginate: async (fn, p) => (await fn(p)).data,
+      rest: {
+        pulls: { get: async () => ({ data: { state: 'open', draft, head: { sha: head }, base: { ref: 'main' } } }) },
+        issues: { listComments: async () => ({ data: comentarios }) },
+      },
+    };
+    const core = { info: () => {}, warning: (m) => w.warnings.push(m), notice: (m) => w.notices.push(m) };
+    const req = (m) => (m === 'fs' ? fsFalso : m === 'child_process' ? cpFalso : (() => { throw new Error(`require ${m}`); })());
+    await run({ github, context: { repo: { owner: 'o', repo: 'r' }, payload: { issue: { number: 9, pull_request: {} } } }, core, require: req },
+      { env: { HEAD_BEFORE: before, RT_TOKEN: 'tok', GITHUB_WORKSPACE: '/ws' } });
+    return w;
+  };
+  const otro = [{ id: 1, body: `<!-- related-tests: ${'c'.repeat(40)} verde ejecutados=1 declarados=0 -->` }];
+  {
+    const w = await caso({ comentarios: otro });
+    ok(w.spawns.length === 1 && w.spawns[0].a.includes('--solo-heredar') && w.spawns[0].a[0] === '/ws/scripts/related-tests.mjs' && w.spawns[0].token === 'tok' && !w.warnings.length,
+      '(pc-a) head cambiado y marcador de otro SHA ⇒ invoca `related-tests.mjs --solo-heredar` con GH_TOKEN');
+    ok((await caso({ comentarios: [] })).spawns.length === 1, '(pc-a) head cambiado sin comentario `related-tests` ⇒ invoca');
+  }
+  ok((await caso({ comentarios: [{ id: 1, body: `<!-- related-tests: ${HEAD} rojo ejecutados=1 declarados=0 -->` }] })).spawns.length === 0, '(pc-b) marcador del head ⇒ no invoca');
+  ok((await caso({ config: false, comentarios: otro })).spawns.length === 0, '(pc-c) sin config ⇒ no invoca');
+  ok((await caso({ before: HEAD, comentarios: otro })).spawns.length === 0, '(pc-b) head sin cambio en la sesión ⇒ no invoca');
+  ok((await caso({ draft: true, comentarios: otro })).spawns.length === 0, '(pc-b) PR draft ⇒ no invoca');
+  ok((await caso({ local: 'd'.repeat(40), comentarios: otro })).spawns.length === 0, '(pc-b) HEAD local distinto del head del PR ⇒ no invoca');
+  {
+    const w1 = await caso({ comentarios: otro, status: 2 });
+    const w2 = await caso({ comentarios: otro, lanza: true });
+    ok(w1.warnings.length === 1 && w2.warnings.length === 1 && /se sigue/.test(w2.warnings[0]), '(pc-d) fallo del script ⇒ aviso y sigue (sin lanzar)');
+  }
+}
+
+// Costuras de mandato de AP-158.
+{
+  const leer = (p) => readFileSync(p, 'utf8').replace(/\s+/g, ' ');
+  ok(/heredado/.test(leer('vendored/docs-agents/reviewer.md')) && /vale como el original/.test(leer('vendored/docs-agents/reviewer.md')) && leer('vendored/docs-agents/reviewer.md').includes('AP-158'),
+    'reviewer.md: un marcador «heredado» vale como el original (AP-158)');
+  ok(/--solo-heredar/.test(leer('vendored/docs-agents/creator.md')) && /\(b′\) sigue vigente/.test(leer('vendored/docs-agents/creator.md')) && leer('vendored/docs-agents/creator.md').includes('AP-158'),
+    'creator.md: (b′) sigue vigente y el post-step hereda el marcador tras un push inerte (AP-158)');
 }
 
 for (const d of tmps) rmSync(d, { recursive: true, force: true });

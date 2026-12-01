@@ -28,12 +28,40 @@ const CONCLUSIONES_CON_ANOTACIONES = new Set(['failure', 'timed_out']);
 // leído como CI, haría al Reviewer re-armado emitir REVIEW contra un Creator sin
 // nada que arreglar. Nombres = `name` (o clave) de los jobs de los reusables
 // `workflow_call`; el banco comprueba que la lista no se desfasa del árbol.
+//
+// `hayCiRojo` (AP-158, central#448): el veredicto «¿hay CI en rojo en el head?»
+// que exige el cap de convergencia NITS (AP-053) antes de su LGTM determinista.
+// Excluye lo que no es CI (`esDelPipeline`, `CONTEXTOS_PIPELINE`): un Reviewer o
+// un `epic-merge` muertos sobre el head no son CI y no deben apagar el cap. Rojo =
+// check run `completed` con `conclusion` en `failure`, `timed_out` o
+// `startup_failure`, o status cuyo ÚLTIMO `state` por contexto es `failure` o
+// `error`; `cancelled`, `action_required`, `neutral`, `skipped` y lo que está en
+// curso no lo son. La sección entre las marcas se copia LITERAL en el step
+// `nitscap_pre` de `reviewer.yml` (corre antes del graft y no puede hacer
+// `require`); `scripts/check-nitscap.mjs` compara los dos textos.
+// ── copia-nitscap:inicio ── (copia LITERAL en `nitscap_pre` de reviewer.yml; el banco compara el texto)
 const JOBS_PIPELINE = new Set(['claude', 'Crítica del issue', 'epic-merge', 'Process review', 'Reviewer', 'Revisor de ley', 'detect', 'architect', 'detect-failure-belt', 'Métricas de la suite', 'Suite steward']);
 const CONTEXTOS_PIPELINE = new Set(['epic-merge / gate', 'watchdog / turno']);
 const esDelPipeline = (nombre) => {
   const m = /^call \/ (.+)$/.exec(String(nombre || ''));
   return !!m && JOBS_PIPELINE.has(m[1]);
 };
+const CONCLUSIONES_ROJAS = new Set(['failure', 'timed_out', 'startup_failure']);
+const ESTADOS_ROJOS = new Set(['failure', 'error']);
+function hayCiRojo(checkRuns, statuses) {
+  const runRojo = (checkRuns || []).some(r => !esDelPipeline(r.name) && r.status === 'completed' && CONCLUSIONES_ROJAS.has(r.conclusion));
+  // Último `state` por contexto: el de `updated_at` (o `created_at`) mayor; a
+  // igualdad, el primero (la API los da del más nuevo al más viejo).
+  const ultimo = new Map();
+  for (const s of statuses || []) {
+    if (CONTEXTOS_PIPELINE.has(s.context)) continue;
+    const t = Date.parse(s.updated_at || s.created_at || '') || 0;
+    const prev = ultimo.get(s.context);
+    if (!prev || t > prev.t) ultimo.set(s.context, { t, state: s.state });
+  }
+  return runRojo || [...ultimo.values()].some(u => ESTADOS_ROJOS.has(u.state));
+}
+// ── copia-nitscap:fin ──
 
 // Mensaje de una anotación en una línea y como mucho MAX_MENSAJE caracteres
 // (el último es `…` si se cortó).
@@ -112,4 +140,4 @@ async function leerCiHeadPr({ github, owner, repo, pull_number, ahora = new Date
   return leerCiHead({ github, owner, repo, sha, ahora });
 }
 
-module.exports = { leerCiHead, leerCiHeadPr, truncar, esDelPipeline, JOBS_PIPELINE, CONTEXTOS_PIPELINE, MAX_ANOTACIONES, MAX_MENSAJE };
+module.exports = { leerCiHead, leerCiHeadPr, truncar, hayCiRojo, CONCLUSIONES_ROJAS, ESTADOS_ROJOS, esDelPipeline, JOBS_PIPELINE, CONTEXTOS_PIPELINE, MAX_ANOTACIONES, MAX_MENSAJE };
