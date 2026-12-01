@@ -1199,6 +1199,7 @@ jobs:
               let labeledPr = null;
               if (context.eventName === 'pull_request' && context.payload.action === 'labeled') {
                 if (esDisparadorLey(context.payload.label?.name)) { await caminoLey(context.payload.pull_request, context.payload.label.name); return; }
+                if (esArmRedactor(context.payload.label?.name)) { await armRedactor(context.payload.pull_request, context.payload.label.name); return; }
                 if (context.payload.label?.name !== 'lgtm') return;
                 labeledPr = context.payload.pull_request;
                 if (labeledPr.state !== 'open' || labeledPr.merged) return;
@@ -1781,8 +1782,66 @@ jobs:
                 mergeEnEsteJob = true;
                 try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${pf.head.ref}` }); } catch (e) {}
                 await diag(n, `MERGEADO por el camino ley (AP-152): ${trigger} sobre ${sha.slice(0, 7)}, ${d.motivo}.`);
+                // AP-153: resumen de nivel 2 para el Architect del consumidor (sin LLM, sin OK).
+                if (LR.nivelDe(pf.labels).nivel === 2) await resumenN2(n, sha, ficheros, cfgLey);
               } catch (e) {
                 core.warning('[epic-merge] camino ley: ' + (e && e.message));
                 await diag(n, 'camino ley: excepción no esperada: ' + (e && e.message));
               }
             }
+
+            // ── Redactor de ley (AP-153, central#473, ruling mensual 2026-12-01
+            // posición 32): arm por PAT del redactor sobre el PR del ADR y resumen
+            // de nivel 2 al merge. Arm inicial UNA vez por PR con el `labeled` de
+            // `ley:n1|n2` (un `labeled` posterior, incluido el 1→2 del post-step
+            // del redactor, no arma nada); arm de corrección con el `labeled` de
+            // `ley-revision:hallazgos`, deduplicado por `(modo, sha)`. Convivencia:
+            // si la primera `ley:nN` llega con `<ley.dir>/temas/` ya tocado, redacta
+            // el Architect (`ley-redaccion-manual` + `ley-revision:pendiente`) y
+            // tampoco hay arm de corrección. El ping lleva `ping-creator` (sin él no
+            // arranca el job de `claude-code.yml`) y `ley-redactor-arm: modo=… sha=…`
+            // (trazabilidad; el enrutado es por label). Solo con la clave `ley` y el
+            // PR contra la rama por defecto; un PR con código no se arma. Decisión
+            // en `ley-redactor.cjs` (banco `check-ley-redactor.mjs`).
+            function esArmRedactor(nombre) { return ['ley:n1', 'ley:n2', 'ley-revision:hallazgos'].includes(nombre); }
+            async function armRedactor(p0, trigger) {
+              let LR = null, LRD = null;
+              try {
+                LR = require(`${process.env.GITHUB_WORKSPACE}/.epic-merge-central/vendored/scripts/ley-revision.cjs`);
+                LRD = require(`${process.env.GITHUB_WORKSPACE}/.epic-merge-central/vendored/scripts/ley-redactor.cjs`);
+              } catch (e) { core.warning(`[epic-merge] ley-redactor no disponible (${e.message}) — sin arm del redactor.`); return; }
+              const n = p0.number;
+              try {
+                if (p0.state !== 'open' || p0.merged) return;
+                let cfgLey = null;
+                try { cfgLey = await LR.cargarCfgLey({ github, owner, repo, ref: p0.base.ref }); }
+                catch (e) { await diag(n, `redactor de ley: \`adr-lint.config.json\` de \`${p0.base.ref}\` ilegible (${e.message}); no armo.`); return; }
+                if (!cfgLey) { core.info(`[epic-merge] ${trigger} sin clave ley en ${p0.base.ref}: no aplica.`); return; }
+                const ramaDefecto = (context.payload.repository && context.payload.repository.default_branch) || process.env.IN_DEFAULT_BRANCH;
+                const { data: pf } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+                if (pf.state !== 'open' || pf.merged) return;
+                const ficheros = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: n, per_page: 100 });
+                const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: n, per_page: 100 });
+                const d = LRD.decidirArm({ trigger, labels: pf.labels, cfgLey, baseRef: pf.base.ref, defaultBranch: ramaDefecto,
+                  ficheros, comments, headSha: pf.head.sha });
+                if (d.accion === 'no-aplica') { core.info(`[epic-merge] redactor de ley: ${d.motivo}.`); return; }
+                if (d.accion === 'nada') { await diag(n, `redactor de ley: ${trigger} — ${d.motivo} (AP-153).`); return; }
+                await github.rest.issues.createComment({ owner, repo, issue_number: n, body: d.comentario });
+                if (d.accion === 'manual') {
+                  await github.rest.issues.addLabels({ owner, repo, issue_number: n, labels: d.poner });
+                  await diag(n, `redactor de ley: redacción manual (temas ya tocados); \`ley-revision:pendiente\` puesta (AP-153).`);
+                  return;
+                }
+                await diag(n, `redactor de ley armado: modo ${d.modo} sobre ${pf.head.sha.slice(0, 7)} (${trigger}, AP-153).`);
+              } catch (e) {
+                core.warning('[epic-merge] redactor de ley: ' + (e && e.message));
+                await diag(n, 'redactor de ley: excepción no esperada: ' + (e && e.message));
+              }
+            }
+            async function resumenN2(n, sha, ficheros, cfgLey) {
+              try {
+                const LRD = require(`${process.env.GITHUB_WORKSPACE}/.epic-merge-central/vendored/scripts/ley-redactor.cjs`);
+                await github.rest.issues.createComment({ owner, repo, issue_number: n, body: LRD.resumenN2({ ficheros, leyDir: cfgLey.dir, pr: n, sha }) });
+              } catch (e) { core.warning(`[epic-merge] resumen N2 de #${n} no publicado: ${e && e.message}`); }
+            }
+
