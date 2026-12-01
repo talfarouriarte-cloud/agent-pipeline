@@ -33,7 +33,7 @@ const A = sha('a'), B = sha('b');
 const T = (min) => new Date(Date.parse('2026-12-01T12:00:00Z') + min * 60000).toISOString();
 let nid = 1;
 const com = (body, min = 0, assoc = 'OWNER') => ({ id: nid++, body, author_association: assoc, created_at: T(min), user: { login: assoc === 'NONE' ? 'claude[bot]' : 'talfarouriarte-cloud' } });
-const ver = (v, s, min = 0, assoc) => com(`<!-- ley-revision: ${v} sha=${s} -->\n\n**Revisor de ley** — ${v}.`, min, assoc);
+const ver = (v, s, min = 0, assoc, ronda = 1) => com(`<!-- ley-revision: ${v} ronda=${ronda} sha=${s} -->\n\n**Revisor de ley** — ${v}.`, min, assoc);
 const CFG = { dir: 'docs/decisions/ley', desde: 374, guardCheck: 'registro' };
 const DOCS = [{ filename: 'docs/decisions/adr/ADR-380.md' }, { filename: 'docs/decisions/ley/temas/motor.md' }];
 const pushEn = (min) => ({ event: 'committed', committer: { date: T(min) } });
@@ -57,12 +57,19 @@ const labelEn = (name, min) => ({ event: 'labeled', label: { name }, created_at:
   const c3l = ps(['ley:n2'], [ver('hallazgos', B, -30), ver('hallazgos', B, -20), ver('lgtm', A, 1)]);
   check(c3l.veredicto === 'lgtm' && !c3l.humanNeeded, '(c) N2 ronda 3 en lgtm ⇒ lgtm');
   const d = ps(['ley:n2', LR.REV.pendiente], []);
-  check(d.failOpen && d.poner.join() === LR.REV.lgtm && /<!-- ley-revision-no-realizada: a{40} -->/.test(d.comentario), '(d) sin veredicto ⇒ fail-open: lgtm + `ley-revision-no-realizada: <sha>`');
+  check(d.failOpen && d.poner.join() === LR.REV.lgtm && /^<!-- ley-revision-no-realizada -->$/m.test(d.comentario) && /^<!-- ley-revision-no-realizada-sha: a{40} -->$/m.test(d.comentario),
+    '(d) sin veredicto ⇒ fail-open: lgtm + `<!-- ley-revision-no-realizada -->` (literal del ruling) + línea con el SHA');
   check(ps(['ley:n2'], [ver('lgtm', B, 1)]).failOpen, '(d) veredicto sobre otro SHA que el del evento ⇒ no es el de este job (fail-open)');
   check(ps(['ley:n2'], [ver('lgtm', A, -5)]).failOpen, '(d) veredicto anterior a la convocatoria ⇒ no cuenta (fail-open)');
   check(ps(['ley:n2'], [ver('lgtm', A, 1, 'NONE')]).failOpen, '(d) veredicto de autor sin confianza ⇒ no cuenta');
   check(ps(['ley:n2'], [com(`Cito la cabecera:\n<!-- ley-revision: lgtm sha=${A} -->`, 1)]).failOpen, '(d) cabecera fuera de la primera línea ⇒ no cuenta');
-  check(LR.veredictoDe(`\n  <!-- ley-revision: hallazgos sha=${A} -->\nresto`).veredicto === 'hallazgos', '(d) líneas en blanco antes de la cabecera: vale');
+  check(LR.veredictoDe(`\n  <!-- ley-revision: hallazgos ronda=1 sha=${A} -->\nresto`).veredicto === 'hallazgos', '(d) líneas en blanco antes de la cabecera: vale');
+  const lit = LR.veredictoDe(`<!-- ley-revision: lgtm ronda=2 sha=${A} -->`);
+  check(lit && lit.veredicto === 'lgtm' && lit.ronda === 2 && lit.sha === A, '(d) cabecera literal del ruling `lgtm|hallazgos ronda=N sha=<sha40>` casa');
+  check(ps(['ley:n2'], [ver('hallazgos', B, -30), ver('hallazgos', A, 1, 'OWNER', 3)]).ronda === 2, '(c) la ronda que decide es la del hilo, no la declarada');
+  check(LR.rondaSiguiente([ver('hallazgos', B, -30), com(LR.textoFailOpen(B), -25), ver('hallazgos', B, -20)]) === 3, '(c) `rondaSiguiente`: veredictos reales + 1 (el fail-open no es ronda)');
+  check(!LR.veredictos([com(`<!-- ley-revision-no-realizada-sha: ${A} -->`)]).length && !LR.veredictos([com('<!-- ley-revision-no-realizada -->')]).length,
+    '(m) el fail-open solo cuenta con sus dos líneas');
 
   const base = { cfgLey: CFG, trigger: LR.REV.lgtm, labels: ['ley:n2', LR.REV.lgtm], pausaCola: false, baseRef: 'develop', defaultBranch: 'develop',
     ficheros: DOCS, comments: [ver('lgtm', A, 1)], headSha: A, eventos: [pushEn(-10), labelEn(LR.REV.lgtm, 2)], guard: 'success' };
@@ -88,6 +95,9 @@ const labelEn = (name, min) => ({ event: 'labeled', label: { name }, created_at:
   check(m({ ...n0, eventos: [pushEn(-10), labelEn('ley:n0', -8), { event: 'head_ref_force_pushed', created_at: T(-5) }] }).accion === 'bloqueado',
     '(i) force-push posterior a la label ⇒ no');
   check(m({ ...n0, eventos: [pushEn(-10), labelEn('ley:n0', 1)] }).accion === 'merge', '(j) N0 + label posterior al push + guard verde ⇒ merge');
+  check(m({ ...n0, eventos: [pushEn(-10), labelEn('ley:n0', 1)], pushHead: T(3) }).accion === 'bloqueado',
+    '(i) commit local anterior a la label pero pusheado después (primer run del head posterior) ⇒ no');
+  check(m({ ...n0, eventos: [pushEn(-10), labelEn('ley:n0', 1)], pushHead: T(-9) }).accion === 'merge', '(i) primer run del head anterior a la label ⇒ merge');
   check(m({ ...n0, eventos: [pushEn(-10), labelEn('ley:n0', 1)], guard: 'rojo' }).accion === 'bloqueado', '(j) N0 con guard rojo ⇒ no');
   const n1 = { trigger: LR.REV.corregido, labels: ['ley:n1', LR.REV.corregido, LR.REV.hallazgos], comments: [ver('hallazgos', A, -30)] };
   check(m({ ...n1, eventos: [pushEn(-10), labelEn(LR.REV.corregido, 1)] }).accion === 'merge', '(k) N1 + corregido posterior al push ⇒ merge (una sola pasada)');
@@ -152,9 +162,9 @@ async function gateReview(src, { labels, cfg, action = 'ready_for_review' }) {
   check(gateReviewSrc.indexOf("labels.includes('pause-agents')") < gateReviewSrc.indexOf('} else if (prDeLey)')
     && gateReviewSrc.indexOf('} else if (prDeLey)') < gateReviewSrc.indexOf('} else if (pr.draft)'), '(r) costura: orden fork → pause-agents → ley → … → draft');
 }
-async function gateLey({ labels = ['ley:n2', LR.REV.pendiente], cfg = CFG_RAW, draft = true } = {}) {
+async function gateLey({ labels = ['ley:n2', LR.REV.pendiente], cfg = CFG_RAW, draft = true, comments = [] } = {}) {
   const w = { outputs: {}, avisos: [], lecturas: [] };
-  const github = { rest: { repos: repos(cfg, w.lecturas) } };
+  const github = { rest: { repos: repos(cfg, w.lecturas), issues: { listComments: async () => ({ data: comments }) } }, paginate: async (fn, p) => (await fn(p)).data };
   const context = { repo: { owner: 'o', repo: 'r' }, payload: { action: 'labeled', label: { name: LR.REV.pendiente },
     pull_request: { number: 7, draft, updated_at: T(0), labels: labels.map((name) => ({ name })), base: { ref: 'develop' }, head: { sha: A, repo: { full_name: 'o/r' } } } } };
   await cargarStep(gateLeySrc, 'ley-revision/gate')({ github, context, core: coreDe(w) });
@@ -162,23 +172,25 @@ async function gateLey({ labels = ['ley:n2', LR.REV.pendiente], cfg = CFG_RAW, d
 }
 {
   const s = await gateLey();
-  check(s.outputs.run === 'true' && s.outputs.ley_dir === 'docs/decisions/ley' && s.outputs.desde === T(0), '(s) `ley-revision:pendiente` con clave, en draft ⇒ corre (sin guard de draft)');
+  check(s.outputs.run === 'true' && s.outputs.ley_dir === 'docs/decisions/ley' && s.outputs.desde === T(0) && s.outputs.ronda === '1', '(s) `ley-revision:pendiente` con clave, en draft ⇒ corre (sin guard de draft), ronda 1');
+  const hilo = [ver('hallazgos', B, -30), com(LR.textoFailOpen(B), -25), ver('lgtm', B, -20, 'NONE'), com(`Cito <!-- ley-revision: lgtm ronda=1 sha=${A} -->`, -10), ver('hallazgos', B, -5)];
+  check((await gateLey({ comments: hilo })).outputs.ronda === String(LR.rondaSiguiente(hilo)) && LR.rondaSiguiente(hilo) === 3, '(s) la ronda del gate (copia inline) es la de `rondaSiguiente`');
   check((await gateLey({ cfg: { layout: 'dir' } })).outputs.run === 'false', '(s) sin clave ley ⇒ no corre');
   check((await gateLey({ labels: ['ley:n2', 'human-needed'] })).outputs.run === 'false', '(s) human-needed ⇒ no corre');
   const job = RV.jobs['ley-revision'];
   check(/ley-revision:pendiente/.test(job.if) && !/draft/.test(job.if), '(s) prefiltro: solo `labeled` de `ley-revision:pendiente`, sin draft');
   check(!/ley-revision/.test(String(RV.jobs.review.if)), '(s) el job `review` no escucha `ley-revision:pendiente`');
   const run = job.steps.find((x) => x.id === 'revisor');
-  check(run.with.prompt.includes('<!-- ley-revision: lgtm sha=${{ github.event.pull_request.head.sha }} -->') && !/gh issue view/.test(run.with.claude_args),
-    '(s) el prompt inyecta el SHA del evento en la cabecera; sin `gh issue view`');
+  check(run.with.prompt.includes('<!-- ley-revision: lgtm ronda=${{ steps.gate.outputs.ronda }} sha=${{ github.event.pull_request.head.sha }} -->') && !/gh issue view/.test(run.with.claude_args),
+    '(s) el prompt inyecta la ronda y el SHA del evento en la cabecera literal; sin `gh issue view`');
 }
-async function postLey({ labels, comments }) {
+async function postLey({ labels, comments, sinModulo = false }) {
   const w = { fetches: [], comentarios: [...comments] };
   const fetch = async (url, o) => { w.fetches.push(`${o.method} ${url.replace('https://api.github.com/repos/o/r', '')}${o.body ? ' ' + o.body : ''}`); return { ok: true, status: 200 }; };
   const github = { rest: { pulls: { get: async () => ({ data: { labels: labels.map((name) => ({ name })) } }) }, issues: { listComments: async () => ({ data: w.comentarios }) } },
     paginate: async (fn, p) => (await fn(p)).data };
   const WS = mkdtempSync(join(tmpdir(), 'ley-rev-'));
-  symlinkSync(resolve('.'), join(WS, '.ley-central'));
+  if (!sinModulo) symlinkSync(resolve('.'), join(WS, '.ley-central'));
   const context = { repo: { owner: 'o', repo: 'r' }, payload: { pull_request: { number: 7 } } };
   await cargarStep(postLeySrc, 'ley-revision/post')({ github, context, core: { notice() {}, info() {}, warning() {} } },
     { env: { GITHUB_WORKSPACE: WS, ARM_PAT: 'pat', HEAD_SHA: A, DESDE: T(-1) }, globales: { fetch } });
@@ -197,6 +209,9 @@ async function postLey({ labels, comments }) {
   const v2 = await postLey({ labels: ['ley:n2', LR.REV.lgtm, LR.REV.pendiente], comments: [ver('lgtm', A, 1)] });
   const iDel = v2.fetches.indexOf(`DELETE /issues/7/labels/${encodeURIComponent(LR.REV.lgtm)}`);
   check(iDel >= 0 && iDel < v2.fetches.findIndex((f) => /^POST \/issues\/7\/labels/.test(f)), '(v) lgtm ya puesta ⇒ remove+add (el `labeled` llega a epic-merge)');
+  const sm = await postLey({ labels: ['ley:n2', LR.REV.pendiente], comments: [ver('lgtm', A, 1)], sinModulo: true });
+  check(sm.fetches.some((f) => f === `DELETE /issues/7/labels/${encodeURIComponent(LR.REV.pendiente)}`) && sm.fetches.some((f) => /^POST \/issues\/7\/comments/.test(f))
+    && !sm.fetches.some((f) => /^POST \/issues\/7\/labels/.test(f)), '(v) sin módulo ⇒ retira pendiente y avisa, sin label de merge');
 }
 
 // ── Parte 3: step real «Evaluar y mergear» de epic-merge.yml ──────────────────
@@ -205,7 +220,7 @@ const emSrc = Object.values(EM.jobs).flatMap((j) => j.steps || []).find((s) => s
 const epicMerge = cargarStep(emSrc, 'epic-merge');
 const WSE = mkdtempSync(join(tmpdir(), 'ley-em-'));
 symlinkSync(resolve('.'), join(WSE, '.epic-merge-central'));
-function mundo({ labels, comments = [], ficheros = DOCS, eventos, jobs, cfg = CFG_RAW, draft = true, head = A }) {
+function mundo({ labels, comments = [], ficheros = DOCS, eventos, jobs, cfg = CFG_RAW, draft = true, head = A, runAt = T(-10) }) {
   const w = { labels: [...labels], comentarios: [...comments], merges: [], añadidas: [], ready: 0, borradas: [] };
   const pr = () => ({ number: 7, state: 'open', merged: false, draft, title: 'ADR-380 · regla X', node_id: 'PR_7', base: { ref: 'develop' },
     head: { ref: 'architect/adr-380', sha: head }, labels: w.labels.map((name) => ({ name })) });
@@ -230,7 +245,7 @@ function mundo({ labels, comments = [], ficheros = DOCS, eventos, jobs, cfg = CF
         listForRepo: async () => ({ data: [] }),
       },
       actions: {
-        listWorkflowRunsForRepo: async () => ({ data: { workflow_runs: [{ id: 1 }] } }),
+        listWorkflowRunsForRepo: async () => ({ data: { workflow_runs: [{ id: 1, created_at: runAt }] } }),
         listJobsForWorkflowRun: async () => ({ data: { jobs } }),
       },
       git: { deleteRef: async (p) => { w.borradas.push(p.ref); } },
@@ -283,6 +298,9 @@ const GUARD_OK = [{ name: 'registro', status: 'completed', conclusion: 'success'
   const w3 = mundo({ labels: ['ley:n0'], eventos: [pushEn(-10), labelEn('ley:n0', 1)], jobs: GUARD_OK, ficheros: [...DOCS, { filename: 'src/a.ts' }] });
   await correr(w3, 'ley:n0');
   check(w3.merges.length === 0 && w3.comentarios.some((c) => /no lleva código/.test(c.body)), '(z) step real: código en el diff ⇒ no mergea y lo comenta');
+  const w4 = mundo({ labels: ['ley:n0'], eventos: [pushEn(-10), labelEn('ley:n0', 1)], jobs: GUARD_OK, runAt: T(3) });
+  await correr(w4, 'ley:n0');
+  check(w4.merges.length === 0 && w4.comentarios.some((c) => /anterior al último push/.test(c.body)), '(z) step real: el primer run del head es posterior a la label ⇒ no mergea');
 }
 const disp = emSrc.match(/function esDisparadorLey\(nombre\) \{ return \[([^\]]+)\]/);
 check(!!disp && disp[1].replace(/['\s]/g, '').split(',').sort().join() === [...LR.DISPARADORES_MERGE].sort().join(), 'costura: los disparadores del step son los del módulo');
