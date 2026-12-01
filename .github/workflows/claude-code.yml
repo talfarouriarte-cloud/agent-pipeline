@@ -917,15 +917,31 @@ jobs:
             // Correctivo SUELTO (sin label de épica): el bloque vive en el propio
             // issue; no hay cadena que recorrer.
             if (!isEpic) { await runSueltoGuard(); return; }
-            // Traversal launch-next con cap 20. De paso (wmcb#21): ¿algún body
+            // Traversal launch-next. De paso (wmcb#21): ¿algún body
             // de la cadena declara «Invariantes funcionales»? La casa canónica
             // es el issue de épica (#14 fijó el lado lector; esto cubre el
             // horneado: la omisión se ve AL ARMAR, cuando aún es editable).
+            // AP-156 (central#452/#456): el tope era 20 y su agotamiento caía
+            // en la misma salida que una cadena rota (`cadena-sin-auditoria`
+            // sobre la cadena de 35 eslabones de asesoramiento#3971). Ahora
+            // cada salida del bucle es LEÍDA, no inferida: ciclo (Set de
+            // visitados) ⇒ `cadena-ciclo`; tope agotado ⇒ `cadena-tope-saltos`;
+            // `issues.get` que falla ⇒ cadena rota EN ese eslabón.
+            const MAX_SALTOS_CADENA = 200;
+            const stallChain = async (texto, marcador) => {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: ['stalled'] });
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
+                body: `**claude-code · guard de cadena**: ${texto}\n\n<!-- ${marcador} -->` });
+              core.setOutput('broken', 'true');
+            };
             let body = issue.body || '';
+            let cur = issue.number;
+            const visited = new Set([cur]);
             let hops = 0;
+            let fetchFail = null; // { num, why }: eslabón cuyo issues.get falló
             let hasInvariants = false;
             let invariantsBody = ''; // AP-029: cuerpo donde vive el bloque, para el dry-run
-            while (hops++ < 20) {
+            for (;;) {
               if (/invariantes funcionales/i.test(body)) { hasInvariants = true; if (!invariantsBody) invariantsBody = body; }
               if (/<!--\s*epic-audit:/.test(body)) {
                 const broken = await bakeGuard(hasInvariants, invariantsBody, 'epica');
@@ -934,18 +950,37 @@ jobs:
               }
               const m = body.match(/<!--\s*launch-next:\s*#?(\d+)\s*-->/);
               if (!m) break; // sin sentinel y sin epic-audit: cadena rota aquí
-              const next = await github.rest.issues.get({ owner, repo, issue_number: Number(m[1]) });
-              body = next.data.body || '';
+              const nextNum = Number(m[1]);
+              if (visited.has(nextNum)) {
+                await stallChain(`ciclo en la cadena — #${cur} vuelve a #${nextNum}. Defecto de horneado: re-hornear la cadena es decisión del Architect (no se re-arma). No se arma al Creator; escalado via \`stalled\`.`, 'cadena-ciclo');
+                return;
+              }
+              if (hops >= MAX_SALTOS_CADENA) {
+                await stallChain(`la cadena alcanzable desde este issue via launch-next agota el tope del guard (${MAX_SALTOS_CADENA} saltos recorridos, último número leído #${cur}, que apunta a #${nextNum}) sin llegar a un sentinel epic-audit. NO es «cadena sin auditoría»: el recorrido no terminó. Defecto de horneado: re-hornear la cadena es decisión del Architect (no se re-arma). No se arma al Creator; escalado via \`stalled\`.`, 'cadena-tope-saltos');
+                return;
+              }
+              visited.add(nextNum);
+              hops++;
+              try {
+                const next = await github.rest.issues.get({ owner, repo, issue_number: nextNum });
+                body = next.data.body || '';
+                cur = nextNum;
+              } catch (e) {
+                fetchFail = { num: nextNum, why: e && e.status ? `HTTP ${e.status}` : String((e && e.message) || e) };
+                break;
+              }
             }
             // Caso DEGENERADO vs multi-eslabón roto (2026-07-15, central#36 —
             // 5-whys de wmcb#61: la «épica 1/1» sin sentinels ES un suelto
             // disfrazado; la única salida era la escalada aunque la remediación
             // es derivable — 1h21m de intervención humana que esto mecaniza).
-            // Degenerado = el PROPIO issue no tiene launch-next (hops==1 y sin
-            // sentinel alguno): degradar a régimen suelto y CONTINUAR el arm.
+            // Degenerado = el body del PROPIO issue no tiene launch-next ni
+            // epic-audit (AP-156: definido por su sentido, no por el contador —
+            // un launch-next propio cuyo destino no se lee es cadena ROTA):
+            // degradar a régimen suelto y CONTINUAR el arm.
             // Multi-eslabón roto = la cadena se rompe aguas abajo: re-hornear
             // es decisión del Architect, NO derivable — escalada como hoy.
-            if (hops === 1) {
+            if (!fetchFail && cur === issue.number) {
               await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: process.env.IN_EPIC_LABEL }).catch(() => {});
               await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
                 body: `**claude-code · guard de cadena**: este issue lleva la label \`${process.env.IN_EPIC_LABEL}\` pero no forma cadena (sin \`launch-next\` ni \`epic-audit\`): «épica de un eslabón» = issue SUELTO. Degradado al régimen de sueltos (label retirada) — el arm CONTINÚA; el pipeline hará PR → review → merge → auditoría automática al cierre.\n\n<!-- cadena-degradada-a-suelto -->` });
@@ -953,6 +988,10 @@ jobs:
               // de horneado de sueltos (mismo perímetro que el arm directo).
               if (isCorrectivo) { await runSueltoGuard(); return; }
               core.setOutput('broken', 'false');
+              return;
+            }
+            if (fetchFail) {
+              await stallChain(`la cadena alcanzable desde este issue via launch-next se rompe en #${fetchFail.num}: el eslabón no se pudo leer (\`issues.get\` falló: ${fetchFail.why}), así que NO termina en un sentinel epic-audit (defecto de horneado multi-eslabón: re-hornear es decisión del Architect). No se arma al Creator; escalado via \`stalled\`.`, 'cadena-sin-auditoria');
               return;
             }
             await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: ['stalled'] });
