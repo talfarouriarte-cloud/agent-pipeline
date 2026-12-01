@@ -693,7 +693,7 @@ jobs:
               // AP-150 (central#471): puerta de ley DETRÁS de cualquier pase de la
               // crítica (sea cual sea el motivo de la exención). Copia literal de
               // `ley-gate.cjs` arriba. Fallo de lectura ⇒ arma (fail-open).
-              let ley = null;
+              let ley = null, puesta = false;
               try { ley = await leyEvaluar({ github, owner, repo, issue, labels }); }
               catch (e) { core.warning(`puerta de ley: lectura fallida (${e.message}) — fail-open, se arma (AP-150).`); }
               if (ley && !ley.arma) {
@@ -701,7 +701,7 @@ jobs:
                   let cs = [];
                   try { cs = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: issue.number, per_page: 100 }); }
                   catch (e) { core.warning(`puerta de ley: comentarios ilegibles (${e.message}); texto completo.`); }
-                  if (!labels.includes(LEY_PENDIENTE)) await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [LEY_PENDIENTE] });
+                  if (!labels.includes(LEY_PENDIENTE)) { await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: [LEY_PENDIENTE] }); puesta = true; }
                   // En CADA retención, su `arm-retenido` (el último siempre va detrás
                   // del último arm retenido); la deduplicación es solo del texto.
                   await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
@@ -712,7 +712,10 @@ jobs:
                   core.warning(`puerta de ley: no pude retener (${e.message}) — fail-open, se arma (AP-150).`);
                 }
               }
-              if (labels.includes(LEY_PENDIENTE)) {
+              // `puesta`: la label la puso esta ejecución y la retención falló
+              // después (p. ej. createComment) ⇒ fuera también, o el issue arma
+              // con `ley-pendiente` y sin `arm-retenido` (issue-armed-no-pr cede).
+              if (labels.includes(LEY_PENDIENTE) || puesta) {
                 await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: LEY_PENDIENTE }).catch(() => {});
               }
               core.setOutput('blocked', 'false'); return;

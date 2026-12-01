@@ -607,7 +607,7 @@ jobs:
               for (const p of [`${process.env.GITHUB_WORKSPACE}/.cola-central/vendored/scripts/critica.cjs`, `${process.env.GITHUB_WORKSPACE}/scripts/critica.cjs`]) {
                 try { CRITL = require(p); break; } catch (e) { /* siguiente ubicación */ }
               }
-              const { data: leyIss } = await github.rest.issues.listForRepo({ ...O, state: 'open', labels: 'ley-pendiente', per_page: 50 });
+              const leyIss = await github.paginate(github.rest.issues.listForRepo, { ...O, state: 'open', labels: 'ley-pendiente', per_page: 100 });
               if (leyIss.some(it => !it.pull_request) && (!LEY || !CRITL)) core.warning('ley-pendiente: ley-gate.cjs o critica.cjs no disponibles — sin vuelta de la puerta de ley en este tick (AP-150).');
               else for (const it of leyIss) {
                 if (it.pull_request) continue;
