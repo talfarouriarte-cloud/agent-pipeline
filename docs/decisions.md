@@ -1335,6 +1335,8 @@ La clase que motivó el hard stop serial (AP-033, incidente finplan#1298/#1299) 
 **Reversibilidad.** Total y por piezas: retirar el step restaura el loop acotado solo por `bot_comment_cap`; revertir el mandato restaura la doctrina previa.
 
 **Fecha.** 2026-07-27.
+
+> **Enmienda (2026-12-01, AP-158, central#448).** Precondiciones del LGTM determinista: el step nuevo `nitscap_pre` (token del job, justo antes de `nitscap`) exige sobre el head real (`pulls.get`, igual al del evento) el marcador `related-tests` del head en `verde`, en `tiempo-agotado` sin `diff-incompleto` o en `sin-config` (si la base tiene `.claude/related-tests.json`) y ningún CI completado en rojo (`hayCiRojo` de `ci-head.cjs`, pipeline excluido). Sin `ok == 'true'`, `nitscap` no emite LGTM: `skip=false`, sesión normal. Ver AP-158.
 ---
 
 ## AP-054 — El compositor por-estado TRANSPORTA el cierre PÚBLICO de la sesión muerta (cita verbatim neutralizada) en vez de degradar a «Alcance restante: `desconocido`»: el canal estructurado falla precisamente en las sesiones que MUEREN, que son las que este compositor rescata (repesca finplan#1685): EJECUTADA
@@ -4075,6 +4077,8 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 
 > **Enmienda (2026-12-01, AP-157, central#441/#465).** §1 *Selección determinista sin ejecutar*: (ii) incluye, como directos, los tests que leen por ruta literal un fichero cambiado del diff (de cualquier paquete) y los declarados en la clave `listas` del paquete cuyo JSON, o un fichero que nombra, cambia. Un paquete sin cambiados que una de esas aristas alcanza ya no se omite. Mismo tope, orden y plazo; el comentario marca esos tests con ` (ruta)` o ` (lista)`. Ver AP-157.
 
+> **Enmienda (2026-12-01, AP-158, central#448).** §1 *Quién produce el marcador*: el script hereda el marcador de un SHA `S` ancestro del head, sin ejecutar nada, si el diff `S..HEAD` es inerte (selección vacía en todos los paquetes y sin configuración de los tests); lo republica con el SHA del head, el mismo resultado y las mismas cifras, y «heredado de `<S12>`: diff inerte». Con `--solo-heredar` solo intenta la herencia; el post-step «Marcador related-tests heredado por estado (AP-158)» de `claude-code.yml` lo invoca así tras un push de un PR `ready` sin marcador del head. (b′) del Creator sigue vigente. Ver AP-158.
+
 ## AP-149 — Gate 0 del Watchdog por ítem; la escalada del Creator ya no devuelve el PR a draft; el gate del Reviewer avisa en vez de callar; enmienda AP-047, AP-122 §2, AP-136 y AP-142 §3 (2026-11-10)
 
 **Contexto.** central#443 (origen asesoramiento#3758). Ruling corregido tras la crítica ronda 1, 2026-11-10, fuera de ciclo, posición 28, por delegación del propietario en el Architect del central; crítica ronda 2 en LGTM. En asesoramiento#3758 el Creator escaló dentro de un PR `ready`; AP-136 lo devolvió a draft; tras el ruling y el push nuevo, el post-step «re-review por estado» puso `needs-review` sobre el draft, el gate del Reviewer salió con `run=false` dejando la label puesta, y la cadena quedó 27 min parada sin ninguna label de parada (la detectó el propietario). El backstop del draft huérfano (AP-047) no lo recogió porque el Watchdog no evaluaba nada: su Gate 0 era global y, con la paralelización actual, siempre hay un run vivo (asesoramiento, 2026-11-10 08:03–12:21 UTC: 40 de 40 runs `success` del Watchdog salieron por el gate). La hipótesis de la propuesta (el backstop cede por marcadores de escalada del hilo) era falsa: no los lee.
@@ -4372,5 +4376,33 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 - 0 rojos de CI tras el LGTM cuyo test lea por ruta literal un fichero del diff.
 - Ramas con CI de PR en rojo tras el reintento ≤ 8 % (medido como arriba; el ≤ 5 % de AP-148 se evalúa con las posiciones 35, 36 y 37 mergeadas).
 - Banco verde.
+
+**Fecha.** 2026-12-01.
+
+---
+
+## AP-158 — Marcador `related-tests` heredado por diff inerte (también desde el post-step del Creator) y el cap NITS exige lo mismo que el LGTM del Reviewer; enmienda AP-148 y AP-053 (2026-12-01)
+
+**Contexto.** central#448. Ruling de la revisión mensual del 2026-12-01, posición 37, corregido tras las rondas 1 y 2 de la crítica, con LGTM en la ronda 3. El marcador del head de AP-148 solo lo producía el Creator con (b′) después de su último push. Cuando empujaba nits, docs o una skill y cerraba sin re-ejecutarlo, el Reviewer gastaba una ronda REVIEW cuyo único 🔴 era «re-ejecuta `related-tests`», más una sesión de Creator y otra ronda. Medido en asesoramiento: 6 paneles seguidos en el primer lote (aud. #3750, #3767, #3773, #3775, #3787, #3797), entre el 6 y el 9 % del coste de la épica, y hasta 7–9 de cada 10 paneles en los lotes posteriores (#3805…#4360). Además, el cap de convergencia NITS (AP-053) daba su LGTM sin mirar ni el marcador ni el CI del head: en asesoramiento#3775 con el CI del head en rojo; en #3773, #4120, #4146 y #4163 sin marcador del head.
+
+**Decisión.**
+1. **Herencia por diff inerte** (`vendored/scripts/related-tests.mjs`, en toda invocación y antes de ejecutar nada). Si el comentario `related-tests` del PR lleva el marcador de un SHA `S` distinto del head, `S` es ancestro del head (si no está en el clon, `git fetch origin <S>`) y el diff `S..HEAD` es inerte, el script republica el marcador con el SHA del head, el mismo resultado, las mismas cifras y los mismos sufijos, añade «heredado de `<S12>`: diff inerte» con la lista de ficheros y guarda el detalle de la ejecución original en un `<details>`. **Inerte** (`diffInerte`) = (i) la selección de AP-148 (`planificar`, la misma que ejecuta el script: tests del diff, grafo de imports con los destinos sin extensión de `EXTS` y aristas de AP-157) calculada sobre los cambiados de `S..HEAD` es vacía en todos los paquetes, y (ii) el diff no toca `package.json`, lockfiles, `tsconfig*.json`, config de vitest/vite, `.claude/related-tests.json` ni un JSON de `listas`, en ningún nivel. Ante cualquier duda o error no se hereda y el script sigue como antes (fail-closed). Un marcador ya del head no se hereda: la invocación ejecuta como siempre.
+2. **Flag `--solo-heredar`.** Intenta la herencia y termina: si hereda, publica y sale 0; si no, no ejecuta tests ni publica y sale 0 con una línea en stderr.
+3. **Post-step del Creator** (`claude-code.yml`, «Marcador related-tests heredado por estado (AP-158)», tras el push residual y antes de open-review-failsafe, Auto-label y Re-review por estado). Si el repo tiene la config, la sesión era de Creator en contexto PR (no la ruta de ley, no WIP del rescate), el PR está abierto y `ready`, el head cambió respecto a `pr_head_before`, el `HEAD` local es el del PR y el comentario `related-tests` no lleva el SHA del head, ejecuta `scripts/related-tests.mjs --solo-heredar` con el token del job (su `PATCH` no dispara workflows). **No ejecuta tests**: el reusable no instala dependencias del consumidor y sin ellas el script publicaría un `rojo` falso (`MODULE_NOT_FOUND`, asesoramiento#4064, #4081, #4087). Fail-open: cualquier fallo es `core.warning`.
+4. **Cap NITS.** Step nuevo `nitscap_pre` en `reviewer.yml`, inmediatamente antes de `nitscap`, con `github.token` (el PAT fino de `nitscap` no lee Checks, AP-137): `ok=true` solo si el head real coincide con el del evento, el marcador del head es válido (con config en la base) y `hayCiRojo` es falso. `hayCiRojo(checkRuns, statuses)` vive en `vendored/scripts/ci-head.cjs` en la sección delimitada `copia-nitscap` (con `JOBS_PIPELINE`, `CONTEXTOS_PIPELINE` y `esDelPipeline`, movidos dentro), copiada literal en el step: rojo = check run `completed` en `failure`, `timed_out` o `startup_failure`, o último status por contexto en `failure` o `error`, excluidos los jobs y contextos del pipeline. `nitscap` solo emite LGTM con `ok == 'true'`.
+5. **Mandatos.** `creator.md` (b′ sigue vigente; la herencia y el post-step), `reviewer.md` (un marcador heredado vale como el original; precondiciones del cap) y la fila del marcador en `protocol.md`.
+6. **Banco.** `scripts/check-related-tests.mjs`: casos (h-a)–(h-k) con repos git reales y la costura del post-step (pc-a)–(pc-d); `scripts/check-nitscap.mjs` (nuevo, en el piggyback de `check-embedded-js.mjs`): costura de token, posición y copia literal, ramas de `hayCiRojo`, `nitscap_pre` y `nitscap` ejecutados.
+
+**Decisiones del Creator declaradas.**
+- *Test borrado* en `S..HEAD`: no se hereda (la selección no lo vería, porque ya no existe; se trata como «test del diff»).
+- *Marcador `sin-config` previo*: no se hereda.
+- *Tope de tiempo del post-step*: 5 min para el subproceso (la herencia solo hace `git` y lectura de ficheros). `claude-code.yml` no declara `timeout-minutes`: el job tiene los 360 min por defecto de GitHub, margen de sobra.
+- *Herencia de un `rojo` de entorno*: si el Creator re-ejecuta el script tras heredar, el marcador ya es del head y se ejecuta como siempre.
+
+**Qué NO.** El post-step no ejecuta tests ni instala dependencias. No cambia `MARCA_RE` ni el gate de `epic-merge`. No retira (b′). Los cierres `ready` desde un turno de issue (sin `pr_head_before`) quedan fuera del post-step: el Auditor los separa al medir.
+
+**Términos de AP-099.** (b): una ronda de Reviewer y una sesión de Creator por PR afectado. Par de calidad: 0 LGTM del cap sobre CI rojo.
+
+**Criterio falsable (30 días, asesoramiento).** 0 veredictos REVIEW cuyo único hallazgo sea la falta del marcador del head en un PR cuyo diff desde el último marcador era inerte; 0 LGTM del cap NITS sobre un head con CI completado en rojo o sin marcador válido; al menos un LGTM del cap en el periodo; 0 marcadores heredados sobre un diff que tocaba un test o un fichero de la selección; banco verde.
 
 **Fecha.** 2026-12-01.
