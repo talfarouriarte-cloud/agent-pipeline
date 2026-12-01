@@ -2607,22 +2607,42 @@ jobs:
             // el post-step etiquetaba a ciegas y una sesión `success` que no
             // publicó informe consumó un panel fantasma en #1295 — 2ª instancia
             // de la clase informe-no-publicado). El hecho que la label declara
-            // es «informe publicado»: se LEE (marcador grep-able del mandato
-            // del Auditor: bloque fijo «## Métricas de proceso»), no se infiere
-            // del resultado de la sesión. Cubre muerte de sesión Y
-            // success-sin-publicar (always() ya trae ambos aquí).
-            const HAS_REPORT = /##\s*Métricas de proceso/;
+            // es «informe publicado»: se LEE, no se infiere del resultado de la
+            // sesión. Cubre muerte de sesión Y success-sin-publicar (always()
+            // ya trae ambos aquí).
+            // AP-161 (central#429, enmienda AP-127): informe publicado = UN
+            // mismo comentario con los tres bloques fijos del mandato, cada
+            // encabezado `## <título>` anclado a inicio de línea (una mención en
+            // prosa o entre backticks no cuenta). El tracking comment borra
+            // desde un literal de apertura de comentario HTML hasta el siguiente
+            // cierre y se llevaba ledger y matriz con la métrica intacta
+            // (asesoramiento#3561/#3603). Métricas sin alguno de los otros dos
+            // ⇒ informe incompleto: mismo camino que «sin informe».
+            const BLOQUES = [
+              { re: /^ {0,3}##[ \t]+Métricas de proceso/m, nombre: 'el bloque de métricas de proceso' },
+              { re: /^ {0,3}##[ \t]+Ledger de valor por proceso/m, nombre: 'el ledger de valor por proceso' },
+              { re: /^ {0,3}##[ \t]+Matriz de calidad/m, nombre: 'la matriz de calidad' },
+            ];
+            const HAS_REPORT = BLOQUES[0].re;
             const { data: comments } = await github.rest.issues.listComments({
               owner, repo, issue_number, per_page: 100 });
             // Los comentarios del propio post-step (`informe-no-publicado`,
             // incluidos los anteriores a AP-127 que citaban la cadena) y los
             // parciales (`audit-parcial`) nunca cuentan como informe: imposible
             // por construcción, no por mandato (nits del reviewer en #386).
-            // HAS_REPORT no cambia.
+            // La misma exclusión rige el cálculo de «los que faltan».
             const NO_INFORME = /<!--\s*(?:informe-no-publicado|audit-parcial:[^>]*)\s*-->/;
-            const published = comments.some(c => HAS_REPORT.test(c.body || '') && !NO_INFORME.test(c.body || ''));
+            const candidatos = comments.filter(c => !NO_INFORME.test(c.body || ''));
+            const published = candidatos.some(c => BLOQUES.every(b => b.re.test(c.body || '')));
+            // «Los que faltan» se calculan sobre el ÚLTIMO comentario candidato
+            // con el encabezado de métricas (ruling §3); sin ninguno ⇒ sin informe.
+            const conMetricas = candidatos.filter(c => HAS_REPORT.test(c.body || ''));
+            const ultimo = conMetricas.length ? conMetricas[conMetricas.length - 1].body || '' : null;
+            const faltan = (!published && ultimo !== null) ? BLOQUES.filter(b => !b.re.test(ultimo)).map(b => b.nombre) : [];
+            const incompleto = faltan.length > 0;
+            const listaFaltan = faltan.join(' y ');
             if (!published && posterioresVivos) {
-              core.notice(`auditoría #${issue_number}: sin informe y run posterior vivo tras la espera (${otros.posteriores.map(r => r.id).join(', ')}) — ni re-arm ni stalled; lo evalúa ese run al terminar (AP-160).`);
+              core.notice(`auditoría #${issue_number}: ${incompleto ? 'informe incompleto' : 'sin informe'} y run posterior vivo tras la espera (${otros.posteriores.map(r => r.id).join(', ')}) — ni re-arm ni stalled; lo evalúa ese run al terminar (AP-160).`);
               return;
             }
             if (!published) {
@@ -2633,9 +2653,10 @@ jobs:
               // derivable del estado (parciales `audit-parcial`/`talla-pre`).
               // Segundo fallo (marcador ya puesto) o muerte instantánea (AP-091:
               // cuota/credencial ⇒ re-armar es otra NULO) ⇒ `stalled` como antes.
-              // Ningún texto de este step contiene la cadena que lee HAS_REPORT
-              // (crítica ronda 3 de #356): el comentario del propio post-step no
-              // puede contar como informe en la sesión siguiente.
+              // AP-161: el informe incompleto comparte este camino y su cap.
+              // Ningún texto de este step contiene un encabezado de los BLOQUES
+              // en la forma anclada (crítica ronda 3 de #356): el comentario del
+              // propio post-step no puede contar como informe en la sesión siguiente.
               const REARM_RE = /<!--\s*audit-rearm-auto\s*-->/;
               const yaReArmado = comments.some(c => REARM_RE.test(c.body || ''));
               // `kind` vacío (p. ej. `Run Claude Code`/`llm_exec` saltados por un
@@ -2644,18 +2665,23 @@ jobs:
               // acota el cap de 1; el texto del ruling es `kind != 'instant'`.
               const kind = process.env.LLM_EXEC_KIND || '';
               if (!yaReArmado && kind !== 'instant') {
-                await github.rest.issues.createComment({ owner, repo, issue_number,
-                  body: '@claude Auditoría interrumpida sin informe: retoma desde el último parcial (`audit-parcial`/`talla-pre`) sin repetir lo ejecutado. Lee los parciales de este panel, continúa por el primer bloque sin parcial y publica el informe final completo (epic-auditor.md §7); un invariante que no quepa va como `medida-pendiente`. **claude-code · post-step de auditoría** (AP-127): re-arm automático, uno por panel; un segundo fallo escala con `stalled`.\n\n<!-- audit-rearm-auto -->' });
-                core.warning(`auditoría #${issue_number}: sin informe publicado (sesión ${kind || 'sin clasificar'}) — auditoria-completa NO aplicada; re-arm automático (audit-rearm-auto).`);
+                const body = incompleto
+                  ? `@claude Informe final incompleto: falta ${listaFaltan}. Publica el informe completo como un único comentario propio con \`gh api\` y \`--body-file\`, no en el tracking comment (epic-auditor.md §7): el tracking comment borra desde un literal de apertura de comentario HTML hasta el siguiente cierre. Retoma desde el informe y los parciales (\`audit-parcial\`/\`talla-pre\`) sin repetir lo ejecutado. **claude-code · post-step de auditoría** (AP-127, AP-161): re-arm automático, uno por panel; un segundo fallo escala con \`stalled\`.\n\n<!-- audit-rearm-auto -->`
+                  : '@claude Auditoría interrumpida sin informe: retoma desde el último parcial (`audit-parcial`/`talla-pre`) sin repetir lo ejecutado. Lee los parciales de este panel, continúa por el primer bloque sin parcial y publica el informe final completo como un único comentario propio con `gh api`, no en el tracking comment (epic-auditor.md §7); un invariante que no quepa va como `medida-pendiente`. **claude-code · post-step de auditoría** (AP-127): re-arm automático, uno por panel; un segundo fallo escala con `stalled`.\n\n<!-- audit-rearm-auto -->';
+                await github.rest.issues.createComment({ owner, repo, issue_number, body });
+                core.warning(`auditoría #${issue_number}: ${incompleto ? `informe incompleto (falta ${listaFaltan})` : 'sin informe publicado'} (sesión ${kind || 'sin clasificar'}) — auditoria-completa NO aplicada; re-arm automático (audit-rearm-auto).`);
                 return;
               }
               await github.rest.issues.addLabels({ owner, repo, issue_number, labels: ['stalled'] });
               const motivo = yaReArmado
-                ? 'el panel ya tuvo su re-arm automático (`audit-rearm-auto`) y la sesión de retoma tampoco publicó'
+                ? `el panel ya tuvo su re-arm automático (\`audit-rearm-auto\`) y la sesión de retoma tampoco ${incompleto ? 'lo completó' : 'publicó'}`
                 : 'la sesión murió al nacer (firma AP-091: cuota o credencial; re-armarla sería otra sesión NULO)';
+              const hecho = incompleto
+                ? `informe incompleto: falta ${listaFaltan} en el último comentario con el bloque de métricas de proceso (los tres bloques fijos van en un mismo comentario propio, AP-161)`
+                : 'la sesión del Auditor terminó SIN informe publicado (ningún comentario lleva el bloque de métricas de proceso del informe final)';
               await github.rest.issues.createComment({ owner, repo, issue_number,
-                body: `**claude-code · post-step de auditoría**: la sesión del Auditor terminó SIN informe publicado (ningún comentario lleva el bloque de métricas de proceso del informe final) y ${motivo}. NO se aplica \`auditoria-completa\` — el process-review no debe correr contra un panel vacío (clase informe-no-publicado, finplan#1296/#1295). Escalado vía \`stalled\`.\n\n<!-- informe-no-publicado -->` });
-              core.warning(`auditoría #${issue_number}: sin informe publicado — auditoria-completa NO aplicada; stalled (${yaReArmado ? 'segundo fallo' : 'muerte instantánea'}).`);
+                body: `**claude-code · post-step de auditoría**: ${hecho} y ${motivo}. NO se aplica \`auditoria-completa\` — el process-review no debe correr contra un panel vacío ni a medias (clase informe-no-publicado, finplan#1296/#1295). Escalado vía \`stalled\`.\n\n<!-- informe-no-publicado -->` });
+              core.warning(`auditoría #${issue_number}: ${incompleto ? 'informe incompleto' : 'sin informe publicado'} — auditoria-completa NO aplicada; stalled (${yaReArmado ? 'segundo fallo' : 'muerte instantánea'}).`);
               return;
             }
             // Materialización del veredicto POR ESTADO (AP-013, 2026-07-15,
