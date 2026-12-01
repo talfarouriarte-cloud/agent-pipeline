@@ -163,11 +163,28 @@ jobs:
 
             core.notice(`gate ctx: action=${action} author=${author}(${authorType}) headRef=${headRef} headRepo=${headRepo} label=${eventLabel} sender=${sender} labels=[${labels}] prefix=${prefix}`);
 
+            // AP-152 (central#470): un PR de ley (label `ley:n0|n1|n2`) en un repo con
+            // la clave `ley` en `adr-lint.config.json` de la base lo revisa el job
+            // `ley-revision`, no el Reviewer de código. Sin label no se lee nada; sin
+            // clave, o con la lectura caída, el job sigue como hoy (aviso).
+            let prDeLey = false;
+            if (labels.some(l => /^ley:n[012]$/.test(l))) {
+              try {
+                const { data } = await github.rest.repos.getContent({ owner: context.repo.owner, repo: context.repo.repo, path: 'adr-lint.config.json', ref: pr.base?.ref });
+                const ley = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')).ley;
+                prDeLey = !!ley && typeof ley === 'object';
+              } catch (e) {
+                if (e && e.status !== 404) core.warning(`gate: config de ley ilegible en ${pr.base?.ref} (${e.message}); el Reviewer de código convoca como hoy.`);
+              }
+            }
+
             let run = false, reason = '', diferida = null;
             if (headRepo !== `${context.repo.owner}/${context.repo.repo}`) {
               reason = 'PR de fork (sin acceso a secrets)';
             } else if (labels.includes('pause-agents')) {
               reason = 'kill-switch pause-agents (ADR-063)';
+            } else if (prDeLey) {
+              reason = 'PR de ley (label ley:* y clave ley en la base, AP-152): lo revisa el job ley-revision, no el Reviewer de código';
             } else if (labels.includes('estado:esperando-architect')) {
               // AP-149 (central#443): escalada al Architect abierta (AP-136). Sustituye
               // a la vuelta a draft, que no tenía inversa: con cualquier evento no se
@@ -1188,3 +1205,197 @@ jobs:
             } else {
               await github.rest.issues.removeLabel({ ...O, issue_number: n, name: 'lgtm' }).catch(() => {});
             }
+
+  # ── Revisor de ley (AP-152, central#470, ruling mensual 2026-12-01 posición 31)
+  # Job separado del Reviewer de código. Lo convoca SOLO `labeled` de
+  # `ley-revision:pendiente` (la pone el Architect del consumidor en el PR de su
+  # ADR, `architect.md` § «PR del ADR con ley»), y solo en repos con la clave
+  # `ley` en `adr-lint.config.json` de la base. SIN guard de draft, a propósito:
+  # el Architect pide la revisión con el PR aún en draft (crítica r3 de #470,
+  # no bloqueante); el `ready_for_review` no lo vuelve a convocar.
+  # Mismo modelo, presupuesto (clamp AP-061) y token que el Reviewer; inputs
+  # existentes, sin superficie `workflow_call` nueva. La sesión no pone labels
+  # (AP-128): el post-step (`ley-revision.cjs`, PAT) convierte el veredicto en
+  # `ley-revision:lgtm|hallazgos` (y `human-needed` en la ronda 3 de N2), y su
+  # `labeled` llega al camino `ley` de `epic-merge`.
+  ley-revision:
+    name: Revisor de ley
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ (inputs.budget_pin_forzado && inputs.timeout_minutes) || (inputs.timeout_minutes >= 22 && inputs.timeout_minutes) || 22 }}
+    if: github.event.action == 'labeled' && github.event.label.name == 'ley-revision:pendiente'
+    steps:
+      - name: Gate del revisor de ley (AP-152)
+        id: gate
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const labels = (pr.labels || []).map(l => l.name);
+            const headRepo = pr.head?.repo?.full_name || '';
+            let run = false, reason = '', ley = null;
+            if (headRepo !== `${context.repo.owner}/${context.repo.repo}`) reason = 'PR de fork (sin acceso a secrets)';
+            else if (labels.includes('pause-agents')) reason = 'kill-switch pause-agents';
+            else if (labels.includes('human-needed')) reason = 'human-needed: decide el Architect';
+            else {
+              try {
+                const { data } = await github.rest.repos.getContent({ owner: context.repo.owner, repo: context.repo.repo, path: 'adr-lint.config.json', ref: pr.base.ref });
+                ley = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')).ley || null;
+              } catch (e) { core.warning(`config de ley de ${pr.base.ref} ilegible (${e.status || ''} ${e.message})`); }
+              run = !!ley && typeof ley === 'object';
+              reason = run ? 'ley-revision:pendiente con clave ley en la base' : `sin clave \`ley\` en adr-lint.config.json de ${pr.base.ref}: el revisor de ley no aplica`;
+            }
+            // Ronda = veredictos de ley previos del hilo + 1 (cabecera anclada a la
+            // primera línea, autor de confianza; misma regla que `rondaSiguiente`
+            // de `ley-revision.cjs`: este step corre antes de cualquier checkout).
+            let ronda = 1;
+            if (run) {
+              try {
+                const cs = await github.paginate(github.rest.issues.listComments, { owner: context.repo.owner, repo: context.repo.repo, issue_number: pr.number, per_page: 100 });
+                const confianza = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+                ronda += cs.filter(c => confianza.has(c.author_association)
+                  && /^[ \t]*<!--\s*ley-revision:\s*(lgtm|hallazgos)\b/.test((String(c.body || '').split('\n').find(l => l.trim()) || ''))).length;
+              } catch (e) { core.warning(`ronda de ley no contada (${e.message}); el post-step cuenta la del hilo.`); }
+            }
+            core.notice(`gate ley-revision: run=${run} — ${reason}${run ? ` · ronda ${ronda}` : ''}`);
+            core.setOutput('run', run ? 'true' : 'false');
+            core.setOutput('ronda', String(ronda));
+            core.setOutput('ley_dir', ley && typeof ley.dir === 'string' ? ley.dir.replace(/\/+$/, '') : 'docs/decisions/ley');
+            // Solo cuenta el veredicto publicado DESPUÉS de la label que convocó
+            // este job (`updated_at` del PR en el payload ≈ el `labeled`).
+            core.setOutput('desde', pr.updated_at || new Date().toISOString());
+
+      - name: Checkout (head del PR)
+        if: steps.gate.outputs.run == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Graft vendored (capa común servida desde el central — AP-009)
+        if: steps.gate.outputs.run == 'true'
+        uses: talfarouriarte-cloud/agent-pipeline/.github/actions/graft-vendored@main
+
+      - name: Módulos vendored del central (ley-revision)
+        if: always() && steps.gate.outputs.run == 'true'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: talfarouriarte-cloud/agent-pipeline
+          ref: main
+          path: .ley-central
+          sparse-checkout: vendored/scripts
+          sparse-checkout-cone-mode: true
+
+      - name: Asegurar ~/.local/bin (instalador nativo de Claude Code)
+        if: steps.gate.outputs.run == 'true'
+        run: mkdir -p "$HOME/.local/bin"
+
+      - name: Bun desde npm (AP-147)
+        id: bun-npm
+        if: steps.gate.outputs.run == 'true'
+        # Mismo step que el del job `review` (AP-147).
+        continue-on-error: true
+        env:
+          BUN_VERSION: 1.3.14
+        run: |
+          for i in 1 2 3; do
+            if npm install -g --no-audit --no-fund "bun@$BUN_VERSION" \
+              && [ "$(bun --version 2>/dev/null)" = "$BUN_VERSION" ]; then
+              echo "path=$(command -v bun)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$i" -lt 3 ]; then sleep 10; fi
+          done
+          echo "path=" >> "$GITHUB_OUTPUT"
+          echo "::warning::Bun desde npm falló; la action usará setup-bun"
+
+      - name: Run revisor de ley
+        id: revisor
+        if: steps.gate.outputs.run == 'true'
+        uses: anthropics/claude-code-action@8cf3482550831fb35a4fc3fbf7ca139cf8028b4c # v1.0.233
+        env:
+          ANTHROPIC_API_KEY: ""
+        with:
+          path_to_bun_executable: ${{ steps.bun-npm.outputs.path }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          allowed_bots: "claude"
+          github_token: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+          claude_args: |
+            --model ${{ vars.PIPELINE_REVIEWER_MODEL || inputs.reviewer_model }}
+            --effort medium
+            --max-turns ${{ (inputs.budget_pin_forzado && inputs.reviewer_max_turns) || (inputs.reviewer_max_turns >= 80 && inputs.reviewer_max_turns) || 80 }}
+            --allowedTools "Read,Glob,Grep,Write,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*)"
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+            PR HEAD SHA: ${{ github.event.pull_request.head.sha }}
+            RONDA: ${{ steps.gate.outputs.ronda }}
+            RAMA BASE: ${{ github.event.pull_request.base.ref }}
+            DIRECTORIO DE LA LEY: ${{ steps.gate.outputs.ley_dir }}
+
+            Eres el revisor de ley del repo. Tu mandato completo está en
+            `docs/agents/ley-revisor.md`: léelo ENTERO antes de nada; si algo
+            de aquí lo contradice, gana el mandato.
+
+            1. `gh pr diff ${{ github.event.pull_request.number }} > /tmp/diff.patch`
+               (el árbol de trabajo es el head del PR, `${{ github.event.pull_request.head.sha }}`).
+            2. `gh pr view ${{ github.event.pull_request.number }} --json comments > /tmp/thread.json`
+               (rondas anteriores, si las hay).
+            3. Revisa según el mandato: solo el diff, el ADR nuevo o
+               rectificado, los ADRs que cita o que su tabla «Qué retira,
+               sustituye o modifica» toca, y los temas de la ley, leídos del
+               árbol. Prohibido leer código, skills e issues.
+            4. Publica el veredicto con
+               `gh pr comment ${{ github.event.pull_request.number }} --body-file <fichero>`.
+               PRIMERA línea del comentario, literal:
+               `<!-- ley-revision: lgtm ronda=${{ steps.gate.outputs.ronda }} sha=${{ github.event.pull_request.head.sha }} -->`
+               o
+               `<!-- ley-revision: hallazgos ronda=${{ steps.gate.outputs.ronda }} sha=${{ github.event.pull_request.head.sha }} -->`.
+
+            Reglas absolutas: no modificas ficheros del PR, no mergeas, no
+            pones ni quitas labels (las pone el post-step), un solo comentario.
+
+      - name: Materializar el veredicto del revisor de ley (AP-152)
+        if: always() && steps.gate.outputs.run == 'true'
+        uses: actions/github-script@v7
+        env:
+          ARM_PAT: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DESDE: ${{ steps.gate.outputs.desde }}
+        with:
+          script: |
+            const O = { owner: context.repo.owner, repo: context.repo.repo };
+            const n = context.payload.pull_request.number;
+            const WS = process.env.GITHUB_WORKSPACE || process.cwd();
+            let LR = null;
+            for (const p of [`${WS}/.ley-central/vendored/scripts/ley-revision.cjs`, `${WS}/scripts/ley-revision.cjs`]) {
+              try { LR = require(p); break; } catch (e) { /* siguiente ubicación */ }
+            }
+            // Labels con el PAT: un `labeled` del GITHUB_TOKEN no dispara epic-merge.
+            const pat = async (method, path, body) => {
+              const res = await fetch(`https://api.github.com/repos/${O.owner}/${O.repo}${path}`, {
+                method, headers: { Authorization: `Bearer ${process.env.ARM_PAT}`, Accept: 'application/vnd.github+json' },
+                body: body ? JSON.stringify(body) : undefined });
+              if (!res.ok && res.status !== 404) core.warning(`ley-revision ${method} ${path}: HTTP ${res.status}`);
+              return res;
+            };
+            // Sin módulo no hay veredicto que leer: se retira `pendiente` igual (el
+            // ruling: «siempre») y se avisa; ninguna label de merge a ciegas.
+            if (!LR) {
+              core.warning('ley-revision.cjs no disponible: el veredicto del revisor de ley NO se materializa; retiro ley-revision:pendiente y aviso.');
+              await pat('POST', `/issues/${n}/comments`, { body: '**reviewer · revisor de ley**: el post-step no pudo cargar `ley-revision.cjs` (checkout del central caído); el veredicto de esta ronda no se ha materializado en labels. Architect: vuelve a poner `ley-revision:pendiente`.' });
+              await pat('DELETE', `/issues/${n}/labels/${encodeURIComponent('ley-revision:pendiente')}`);
+              return;
+            }
+            const { data: pr } = await github.rest.pulls.get({ ...O, pull_number: n });
+            const labels = (pr.labels || []).map(l => l.name);
+            const comments = await github.paginate(github.rest.issues.listComments, { ...O, issue_number: n, per_page: 100 });
+            const d = LR.decidirPostStep({ labels, comments, headSha: process.env.HEAD_SHA, desde: process.env.DESDE });
+            core.notice(`ley-revision #${n}: veredicto=${d.veredicto || 'ninguno (fail-open)'} ronda=${d.ronda} nivel=${d.nivel ?? '?'} ⇒ +[${d.poner}] −[${d.quitar.filter(l => labels.includes(l))}]`);
+            // Comentario antes que labels: el `labeled` de `ley-revision:lgtm` del
+            // fail-open tiene que encontrar ya el marcador `ley-revision-no-realizada`.
+            if (d.comentario) await pat('POST', `/issues/${n}/comments`, { body: d.comentario });
+            for (const l of d.quitar) if (labels.includes(l)) await pat('DELETE', `/issues/${n}/labels/${encodeURIComponent(l)}`);
+            // remove+add: una label ya puesta no emite `labeled` y epic-merge no se enteraría.
+            for (const l of d.poner) if (labels.includes(l)) await pat('DELETE', `/issues/${n}/labels/${encodeURIComponent(l)}`);
+            if (d.poner.length) await pat('POST', `/issues/${n}/labels`, { labels: d.poner });
