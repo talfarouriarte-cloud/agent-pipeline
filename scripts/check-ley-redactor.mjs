@@ -63,6 +63,9 @@ const ops = (d) => d.ops.map((o) => (o.op === 'quitar' ? `-${o.label}` : `+${o.l
     '(c) corrección que sube de 1 a 2 ⇒ se trata como N2 ⇒ pendiente');
   check(ops(ps(['ley:n2', LR.REV.pendiente, LRD.ESPERANDO], [term('hecho', 2)])) === `-estado:esperando-architect -${LR.REV.pendiente} +${LR.REV.pendiente}`,
     '(c) pendiente ya puesta ⇒ remove+add; quita `estado:esperando-architect` de un bloqueo anterior');
+  const blm = ps(['ley:n2'], [com('Cierre.\n\n<!-- ley-redactor: bloqueado — el ADR no decide el tope de 2027 -->', 1, 'NONE')]);
+  check(blm.terminal === 'bloqueado' && /el ADR no decide el tope de 2027/.test(blm.comentario), '(d) literal del ruling `bloqueado — <motivo>` ⇒ reconocido, con el motivo en el comentario');
+  check(LRD.terminales([com('<!-- ley-redactor: bloqueado - sin decidir -->', 0, 'NONE')])[0]?.motivo === 'sin decidir', '(d) `bloqueado` con guion corto también');
   const bl = ps(['ley:n2'], [term('bloqueado', null)]);
   check(ops(bl) === '+estado:esperando-architect' && !/\+.*stalled/.test(ops(bl)) && /bloqueado/.test(bl.comentario), '(d) `bloqueado` ⇒ estado:esperando-architect SIN stalled, con motivo');
   const sin = ps(['ley:n2'], []);
@@ -92,7 +95,7 @@ const ops = (d) => d.ops.map((o) => (o.op === 'quitar' ? `-${o.label}` : `+${o.l
   check(corr({ comments: [...yaArmado, com(c0.comentario, -1)] }).accion === 'nada', '(i) corrección deduplicada por `(modo, sha)`');
   check(corr({ comments: [...yaArmado, com(c0.comentario, -1)], headSha: A }).accion === 'arm', '(i) corrección sobre otro head ⇒ arma');
   check(corr({ comments: [com(man.comentario, -10)] }).accion === 'nada', '(h) con `ley-redaccion-manual` no hay arm de corrección');
-  check(corr({ comments: [] }).accion === 'nada', '(i) sin arm inicial del redactor (PR anterior a AP-153) ⇒ sin arm de corrección');
+  check(corr({ comments: [term('hecho', 2, -20)] }).accion === 'arm', '(i) arm inicial perdido y redactor re-armado a mano ⇒ la corrección se arma igual (sin requisito de arm inicial)');
   check(corr({ labels: ['ley:n2', LR.REV.hallazgos, 'human-needed'] }).accion === 'nada', '(i) ronda 3 de N2 con `human-needed` ⇒ sin arm');
   check(LRD.armsDe([com(LRD.marcaArm('inicial', A), 0, 'NONE', 'intruso')]).length === 0, '(f) un arm de autor sin confianza no cuenta');
 

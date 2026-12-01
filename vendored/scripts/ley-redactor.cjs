@@ -30,7 +30,7 @@
 //    `claude-code.yml` no arranca). Trazabilidad y deduplicación; NO enruta (el
 //    enrutado es por label).
 //  - `<!-- ley-redactor: hecho nivel=N -->`, `<!-- ley-redactor:
-//    correccion-hecha nivel=N -->`, `<!-- ley-redactor: bloqueado -->` —
+//    correccion-hecha nivel=N -->`, `<!-- ley-redactor: bloqueado — <motivo> -->` —
 //    terminal del redactor, en línea propia de su comentario de cierre. N = el
 //    efectivo final de la línea `ADR-LEY` del lint (el máximo si hay varias).
 //  - `<!-- ley-redaccion-manual -->` — `epic-merge`, cuando la primera label
@@ -55,7 +55,8 @@ const BOT = 'claude[bot]';
 const ARM_RE = /^[ \t]*<!--\s*ley-redactor-arm:\s*modo=(inicial|correccion)\s+sha=([0-9a-f]{40})\s*-->[ \t]*$/gm;
 const MANUAL_RE = /^[ \t]*<!--\s*ley-redaccion-manual\s*-->[ \t]*$/m;
 const NO_INTERVIENE_RE = /^[ \t]*<!--\s*ley-redactor-no-interviene\s*-->[ \t]*$/m;
-const TERMINAL_RE = /^[ \t]*<!--\s*ley-redactor:\s*(hecho|correccion-hecha|bloqueado)(?:\s+nivel=([012]))?\s*-->[ \t]*$/m;
+// `bloqueado — <motivo>` (literal del ruling); el motivo no puede contener `>`.
+const TERMINAL_RE = /^[ \t]*<!--\s*ley-redactor:\s*(hecho|correccion-hecha|bloqueado)(?:\s+nivel=([012]))?(?:\s*[—–-]+\s*([^>]*?))?\s*-->[ \t]*$/m;
 const MARCA_MANUAL = '<!-- ley-redaccion-manual -->';
 const MARCA_NO_INTERVIENE = '<!-- ley-redactor-no-interviene -->';
 const MARCA_RESUMEN = '<!-- ley-resumen-n2 -->';
@@ -91,7 +92,7 @@ function terminales(comments) {
   for (const c of comments || []) {
     if (!delRedactor(c)) continue;
     const m = sinBloques(c.body).match(TERMINAL_RE);
-    if (m) out.push({ terminal: m[1], nivel: m[2] != null ? Number(m[2]) : null, created_at: c.created_at, url: c.html_url || '' });
+    if (m) out.push({ terminal: m[1], nivel: m[2] != null ? Number(m[2]) : null, motivo: (m[3] || '').trim(), created_at: c.created_at, url: c.html_url || '' });
   }
   return out;
 }
@@ -164,7 +165,7 @@ function promptRedactor({ repo, pr, headRef, headSha, baseRef, leyDir, modo, niv
     `5. Un solo comentario de cierre con \`gh pr comment ${pr} --body-file <fichero>\` (ficheros de trabajo en el`,
     '   workspace, no en `/tmp`), con el terminal en línea propia:',
     corr ? '   `<!-- ley-redactor: correccion-hecha nivel=N -->`' : '   `<!-- ley-redactor: hecho nivel=N -->`',
-    '   (N = el efectivo final de la línea `ADR-LEY`, el máximo si hay varias) o `<!-- ley-redactor: bloqueado -->` con el motivo.',
+    '   (N = el efectivo final de la línea `ADR-LEY`, el máximo si hay varias) o `<!-- ley-redactor: bloqueado — <motivo> -->`.',
     '',
     'Reglas absolutas: fuera de `' + leyDir + '/` solo puedes subir la línea de nivel del ADR; no lees código ni',
     'skills; nunca inventas lo que el ADR no decide (va a «Dudas abiertas»); no pones ni quitas labels (las pone el',
@@ -203,7 +204,7 @@ function decidirPostStep({ labels, comments, desde }) {
 }
 function textoBloqueado(t) {
   const porque = t
-    ? `el redactor se declaró bloqueado${t.url ? ` ([cierre](${t.url}))` : ''}`
+    ? `el redactor se declaró bloqueado${t.motivo ? ` — ${t.motivo}` : ''}${t.url ? ` ([cierre](${t.url}))` : ''}`
     : 'la sesión del redactor terminó sin terminal `ley-redactor:`';
   return `**claude-code · redactor de ley** (AP-153): ${porque}. \`estado:esperando-architect\` (sin \`stalled\`): Architect, resuelve lo que falte en el ADR (o redacta tú) y re-arma con una mención al agente en este PR; el enrutado por label arranca otra vez al redactor.`;
 }
@@ -230,7 +231,6 @@ function decidirArm({ trigger, labels, cfgLey, baseRef, defaultBranch, ficheros,
     return { accion: 'arm', modo: 'inicial', comentario: textoArm('inicial', headSha) };
   }
   if (manual) return { accion: 'nada', motivo: 'redacción manual (`ley-redaccion-manual`): corrige el Architect' };
-  if (!arms.some((a) => a.modo === 'inicial')) return { accion: 'nada', motivo: 'sin arm inicial del redactor en este PR: corrige el Architect' };
   if (ls.includes('human-needed')) return { accion: 'nada', motivo: '`human-needed`: decide el Architect' };
   if (arms.some((a) => a.modo === 'correccion' && a.sha === headSha)) return { accion: 'nada', motivo: `corrección ya armada sobre \`${String(headSha).slice(0, 7)}\`` };
   return { accion: 'arm', modo: 'correccion', comentario: textoArm('correccion', headSha) };

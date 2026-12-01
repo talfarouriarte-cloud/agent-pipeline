@@ -67,7 +67,7 @@ Un solo comentario de cierre (`gh pr comment <N> --body-file <fichero>`; fichero
 |---|---|
 | `<!-- ley-redactor: hecho nivel=N -->` | Modo inicial terminado, lint verde, push hecho. |
 | `<!-- ley-redactor: correccion-hecha nivel=N -->` | Modo corrección terminado, lint verde, push hecho. |
-| `<!-- ley-redactor: bloqueado -->` | No puedes cerrar en verde sin tocar lo que no puedes (el ADR más allá del nivel, código) o sin inventar. Di el motivo en el mismo comentario. |
+| `<!-- ley-redactor: bloqueado — <motivo> -->` | No puedes cerrar en verde sin tocar lo que no puedes (el ADR más allá del nivel, código) o sin inventar. El motivo va dentro del marcador (sin `>`), en una línea; amplíalo en el mismo comentario si hace falta. |
 
 ## 6. Qué pasa después (para que no lo hagas tú)
 
