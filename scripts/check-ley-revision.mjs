@@ -181,8 +181,8 @@ async function gateLey({ labels = ['ley:n2', LR.REV.pendiente], cfg = CFG_RAW, d
   check(/ley-revision:pendiente/.test(job.if) && !/draft/.test(job.if), '(s) prefiltro: solo `labeled` de `ley-revision:pendiente`, sin draft');
   check(!/ley-revision/.test(String(RV.jobs.review.if)), '(s) el job `review` no escucha `ley-revision:pendiente`');
   const run = job.steps.find((x) => x.id === 'revisor');
-  check(run.with.prompt.includes('<!-- ley-revision: lgtm ronda=${{ steps.gate.outputs.ronda }} sha=${{ github.event.pull_request.head.sha }} -->') && !/gh issue view/.test(run.with.claude_args),
-    '(s) el prompt inyecta la ronda y el SHA del evento en la cabecera literal; sin `gh issue view`');
+  check(run.with.prompt.includes('<!-- ley-revision: lgtm ronda=${{ steps.gate.outputs.ronda }} sha=${{ steps.head.outputs.head }} -->') && !/gh issue view/.test(run.with.claude_args),
+    '(s) el prompt inyecta la ronda y el head real (AP-162) en la cabecera literal; sin `gh issue view`');
 }
 async function postLey({ labels, comments, sinModulo = false }) {
   const w = { fetches: [], comentarios: [...comments] };

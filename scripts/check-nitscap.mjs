@@ -18,7 +18,8 @@
 //    `failure` ⇒ no cuentan;
 //  - `nitscap_pre` ejecutado (cargador compartido): marcador del head ausente,
 //    de otro SHA o `tiempo-agotado diff-incompleto` ⇒ `ok=false`; CI rojo
-//    completado ⇒ `ok=false`; head del payload distinto del real ⇒ `ok=false`;
+//    completado ⇒ `ok=false`; head real distinto del resuelto al arrancar
+//    (`steps.head`, AP-162) ⇒ `ok=false`, y payload viejo con real = resuelto ⇒ `ok=true`;
 //    lectura fallida ⇒ `ok=false`; todo en orden ⇒ `ok=true`; repo sin config y
 //    sin CI rojo ⇒ `ok=true`; un Reviewer muerto sobre el head no apaga el cap;
 //  - `nitscap` ejecutado: dos NITS aplicadas con `PRE_OK=true` ⇒ LGTM como hoy;
@@ -74,7 +75,7 @@ ok(!R(undefined, undefined), 'hayCiRojo: sin datos ⇒ no');
 const runPre = cargarStep(pre?.with?.script ?? '', 'nitscap_pre');
 const HEAD = 'a'.repeat(40);
 const marca = (sha, res = 'verde', suf = '') => ({ id: 2, body: `<!-- related-tests: ${sha} ${res} ejecutados=2 declarados=0${suf} -->\n\ncuerpo` });
-async function casoPre({ payloadHead = HEAD, head = HEAD, config = true, comentarios = [marca(HEAD)], runs = [run('ci / test', 'success')], statuses = [], falla = null } = {}) {
+async function casoPre({ payloadHead = HEAD, resuelto = HEAD, head = HEAD, config = true, comentarios = [marca(HEAD)], runs = [run('ci / test', 'success')], statuses = [], falla = null } = {}) {
   const out = {};
   const github = {
     // Como octokit: `paginate` de `checks.listForRef` devuelve el array de check runs.
@@ -90,7 +91,7 @@ async function casoPre({ payloadHead = HEAD, head = HEAD, config = true, comenta
     },
   };
   const core = { setOutput: (k, v) => { out[k] = v; }, info: () => {}, warning: () => {}, notice: () => {} };
-  await runPre({ github, core, context: { repo: { owner: 'o', repo: 'r' }, payload: { pull_request: { number: 5, head: { sha: payloadHead } } } } });
+  await runPre({ github, core, context: { repo: { owner: 'o', repo: 'r' }, payload: { pull_request: { number: 5, head: { sha: payloadHead } } } } }, { env: { HEAD_SHA: resuelto } });
   return out;
 }
 ok((await casoPre()).ok === 'true', 'nitscap_pre: marcador verde del head y CI sin rojo ⇒ ok=true');
@@ -102,7 +103,10 @@ ok((await casoPre({ comentarios: [marca(HEAD, 'tiempo-agotado')] })).ok === 'tru
 ok((await casoPre({ runs: [run('ci / test', 'failure')] })).ok === 'false', 'nitscap_pre: CI rojo completado en el head ⇒ ok=false');
 ok((await casoPre({ statuses: [st('ci/legacy', 'error')] })).ok === 'false', 'nitscap_pre: status de CI en `error` ⇒ ok=false');
 ok((await casoPre({ runs: [run('ci / test', 'success'), run('call / Reviewer', 'failure')] })).ok === 'true', 'nitscap_pre: un Reviewer muerto sobre el head no apaga el cap');
-ok((await casoPre({ payloadHead: 'c'.repeat(40) })).ok === 'false', 'nitscap_pre: head del payload distinto del real ⇒ ok=false');
+// AP-162 (d): la comparación es contra el head resuelto al arrancar (`steps.head`), no contra el payload.
+ok((await casoPre({ payloadHead: 'c'.repeat(40) })).ok === 'true', 'nitscap_pre (AP-162 d): payload A, real B = resuelto, marcador y CI en orden sobre B ⇒ ok=true');
+ok((await casoPre({ resuelto: 'c'.repeat(40) })).ok === 'false', 'nitscap_pre: head real distinto del resuelto al arrancar (movido entre steps) ⇒ ok=false');
+ok((await casoPre({ resuelto: '' })).ok === 'false', 'nitscap_pre: sin head resuelto ⇒ ok=false');
 ok((await casoPre({ config: false, comentarios: [] })).ok === 'true', 'nitscap_pre: repo sin config y sin CI rojo ⇒ ok=true');
 ok((await casoPre({ config: false, comentarios: [], runs: [run('ci / test', 'failure')] })).ok === 'false', 'nitscap_pre: repo sin config con CI rojo ⇒ ok=false');
 ok((await casoPre({ falla: 'checks' })).ok === 'false' && (await casoPre({ falla: 'pulls' })).ok === 'false', 'nitscap_pre: lectura fallida ⇒ ok=false');
@@ -122,7 +126,7 @@ async function casoCap(preOk) {
   };
   const core = { setOutput: (k, val) => { out[k] = val; }, notice: () => {}, warning: () => {}, info: () => {} };
   await runCap({ github, core, context: { repo: { owner: 'o', repo: 'r' }, payload: { pull_request: { number: 5, head: { sha: HEAD } } } } },
-    { env: { PRE_OK: preOk, PRE_MOTIVO: 'motivo' } });
+    { env: { PRE_OK: preOk, PRE_MOTIVO: 'motivo', HEAD_SHA: HEAD } });
   return { out, creados };
 }
 {

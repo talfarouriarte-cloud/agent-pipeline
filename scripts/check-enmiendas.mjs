@@ -184,7 +184,7 @@ async function correrFlight(w, { trigger, runs, pasos = {} }) {
 async function correrReviewer(w) {
   const payload = { pull_request: { number: PR, head: { sha: HEAD_SHA, ref: RAMA }, labels: w.labels[PR].map((name) => ({ name })) } };
   await reviewer({ github: w.github, context: { repo: { owner: 'o', repo: 'r' }, runId: 900, payload }, core: core(w) },
-    { env: { ARM_PAT: 'pat', GITHUB_WORKSPACE: WS, STEP_OUTCOME: 'success' }, globales: { fetch: w.fetch } });
+    { env: { ARM_PAT: 'pat', GITHUB_WORKSPACE: WS, STEP_OUTCOME: 'success', HEAD_SHA }, globales: { fetch: w.fetch } });
 }
 async function correrEpicMerge(w) {
   // AP-139: el post-step del Reviewer deja el SHA revisado junto a cada LGTM; sin
