@@ -18,7 +18,12 @@
     "critica:lgtm",
     "critica-na",
     "cambia-calculo",
-    "ley-pendiente"
+    "ley-pendiente",
+    "ley:n1",
+    "ley:n2",
+    "ley-revision:pendiente",
+    "ley-revision:hallazgos",
+    "ley-revision:corregido"
   ],
   "epic-merge.yml": [
     "auditoria",
@@ -35,7 +40,9 @@
     "ley:n1",
     "ley:n2",
     "ley-revision:lgtm",
-    "ley-revision:corregido"
+    "ley-revision:corregido",
+    "ley-revision:hallazgos",
+    "ley-revision:pendiente"
   ],
   "process-review.yml": [
     "auditoria",

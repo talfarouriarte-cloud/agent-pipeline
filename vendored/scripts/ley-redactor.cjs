@@ -251,7 +251,7 @@ const textoManual = (dir) =>
 // AP-151; ESM, no se puede `require`): el banco compara las dos.
 const esVineta = (t) => /^\s*[-*] /.test(t);
 const normVineta = (t) => String(t).replace(/^\s*[-*] /, '').replace(/\([^()]*ADR-[^()]*\)/g, '').replace(/ADR-\d+(?:\s*·\s*R\s*·\s*\d+)?/g, '').replace(/\s+/g, ' ').trim();
-const CITA_RE = /ADR-\d+(?:\s*·\s*R\s*·\s*\d+)?(?:\s*§\s*[\w.\-]+)?/g;
+const CITA_RE = /ADR-\d+(?:\s*·\s*R\s*·\s*\d+)?(?:\s*§\s*[\w-]+(?:\.[\w-]+)*)?/g;
 const citaDe = (t) => [...new Set(String(t).match(CITA_RE) || [])].join(', ');
 const textoVineta = (t) => String(t).replace(/^\s*[-*] /, '').trim();
 
