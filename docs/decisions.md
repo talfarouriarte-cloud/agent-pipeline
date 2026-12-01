@@ -4073,6 +4073,8 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 
 > **Enmienda (2026-12-01, AP-154, central#468).** Tres cambios. (1) §1 *Tope*: dentro de (ii), los seleccionados que casan la `prioridad` declarada del paquete van delante, antes del corte del tope; no añade tests. (2) §1 *Ejecución*: dos pasadas, primero los tests del diff de todos los paquetes con el plazo entero y luego el resto, con el tiempo que queda repartido entre los paquetes. (3) §1 *Publicación* y §4: el marcador admite el sufijo ` diff-incompleto`, y `tiempo-agotado` solo bloquea si lo lleva; un marcador escrito antes de AP-154 (sin el sufijo y sin la frase «Los tests del diff se ejecutaron todos.» en el cuerpo) se sigue cotejando a mano. El criterio falsable «`tiempo-agotado` con todos los tests del diff entre los ejecutados» se lee como «`tiempo-agotado` sin `diff-incompleto`». Ver AP-154.
 
+> **Enmienda (2026-12-01, AP-157, central#441/#465).** §1 *Selección determinista sin ejecutar*: (ii) incluye, como directos, los tests que leen por ruta literal un fichero cambiado del diff (de cualquier paquete) y los declarados en la clave `listas` del paquete cuyo JSON, o un fichero que nombra, cambia. Un paquete sin cambiados que una de esas aristas alcanza ya no se omite. Mismo tope, orden y plazo; el comentario marca esos tests con ` (ruta)` o ` (lista)`. Ver AP-157.
+
 ## AP-149 — Gate 0 del Watchdog por ítem; la escalada del Creator ya no devuelve el PR a draft; el gate del Reviewer avisa en vez de callar; enmienda AP-047, AP-122 §2, AP-136 y AP-142 §3 (2026-11-10)
 
 **Contexto.** central#443 (origen asesoramiento#3758). Ruling corregido tras la crítica ronda 1, 2026-11-10, fuera de ciclo, posición 28, por delegación del propietario en el Architect del central; crítica ronda 2 en LGTM. En asesoramiento#3758 el Creator escaló dentro de un PR `ready`; AP-136 lo devolvió a draft; tras el ruling y el push nuevo, el post-step «re-review por estado» puso `needs-review` sobre el draft, el gate del Reviewer salió con `run=false` dejando la label puesta, y la cadena quedó 27 min parada sin ninguna label de parada (la detectó el propietario). El backstop del draft huérfano (AP-047) no lo recogió porque el Watchdog no evaluaba nada: su Gate 0 era global y, con la paralelización actual, siempre hay un run vivo (asesoramiento, 2026-11-10 08:03–12:21 UTC: 40 de 40 runs `success` del Watchdog salieron por el gate). La hipótesis de la propuesta (el backstop cede por marcadores de escalada del hilo) era falsa: no los lee.
@@ -4335,6 +4337,40 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 **Criterio falsable (30 días).**
 - 0 `cadena-sin-auditoria` sobre cadenas que terminan en `epic-audit`.
 - Toda épica de más de 20 eslabones arma su primer eslabón sin `stalled` del guard.
+- Banco verde.
+
+**Fecha.** 2026-12-01.
+
+## AP-157 — `related-tests`: aristas que no son imports (ruta literal y `listas` declaradas); enmienda AP-148 § selección (2026-12-01)
+
+**Contexto.** central#441, con central#465 fundida. Ruling de la revisión mensual del 2026-12-01, posición 35, con LGTM de la crítica en la ronda 3. El grafo de AP-148 (`grafoInverso`) solo tiene aristas de import. Un test que lee como texto el fichero que vigila (`readFileSync(resolve(__dirname, '../page.tsx'))`, el guard A33 de asesoramiento#3709) o que verifica una lista JSON (`vitest.shared-pool.json`, G2 de asesoramiento#3701) no importa lo que vigila: `seleccionar` no lo alcanzaba, el LGTM llegaba sin él y el CI salía en rojo determinista (aud. asesoramiento#3659, #3687, #3701, #3709, #3721, #3797, #4190, #4219, #4293). Medido por el Architect el 2026-12-01: 30 de 239 ramas con CI de PR en rojo tras el reintento en asesoramiento (≈ 13 %; objetivo de AP-148 ≤ 5 %).
+
+**Decisión** (`vendored/scripts/related-tests.mjs`).
+1. **Arista (ruta).** Solo en ficheros de test (glob `tests` del paquete). `literalesRuta` extrae los literales de cadena que son argumento de primer nivel de `readFileSync(`, `readFile(`, `resolve(`, `join(` o `new URL(` (este, solo si otro argumento es `import.meta.url`); con varios literales en la misma llamada se prueba también su unión con `/`. Cada candidato se resuelve contra el directorio del test, la raíz del paquete y la del repo, en ese orden; vale la primera base donde el fichero existe o es un cambiado (`resolverRuta`). Si es un fichero **cambiado en el diff** (de cualquier paquete; también borrado), el test entra como **directo**. Un literal que no resuelve, absoluto, fuera del repo o con interpolación se ignora (fail-open).
+2. **Arista (lista).** Clave opcional por paquete: `"listas": [{ "json": "<ruta>", "tests": ["<ruta>", …] }]`, las dos rutas desde la raíz del repo. Si el diff toca el JSON, o un fichero cuya ruta aparece como cadena en el JSON (valores y claves, recursivo; resuelta contra la raíz del paquete y la del repo), los `tests` entran como directos. `validarConfig`: una clave que no es un array de `{ json: cadena, tests: [cadenas, ≥1] }`, o un test fuera del `dir` del paquete o que no casa su glob `tests`, es error de configuración (`throw`, exit 2). Sin la clave, comportamiento de antes.
+3. **Selección.** `seleccionar` recibe `aristas` (test → `ruta` | `lista`) y las mete en el grupo de directos (distancia 1): mismo tope (60), mismo orden (con la `prioridad` de AP-154), mismo plazo. No propagan más allá del test. Un test del diff sigue en (i). Devuelve `via` con el sufijo de los que entraron solo por una arista.
+4. **Diff entero.** `relatedTests` pasa a cada paquete el conjunto completo de cambiados. Un paquete sin cambiados propios deja de estar `omitido` si una arista lo alcanza; sus tests van en la segunda pasada de AP-154 como cualquier resto.
+5. **Comentario.** `cuerpo()` añade ` (ruta)` o ` (lista)` tras el test en «ejecutados» y «declarados». `MARCA_RE` y el marcador no cambian.
+6. **Mandatos.** Una línea en `creator.md` § (b′), en `reviewer.md` § «Evidencia de verde» y en `vendored/CLAUDE.loop.md` (la tercera costura que señaló la crítica como no bloqueante).
+7. **Banco** `scripts/check-related-tests.mjs`: casos (r-a)–(r-s) del ruling, con prefijo `r-` para no chocar con las letras que el banco ya usa (no bloqueante de la crítica), más el orden de bases y la costura de los tres mandatos.
+
+**Enmienda a AP-148.** §1 *Selección determinista sin ejecutar*: (ii) incluye, como directos, los tests con arista (ruta) hacia cualquier cambiado del diff y los de `listas` alcanzadas; un paquete sin cambiados que una arista alcanza ya no se omite.
+
+**Decisiones del Creator declaradas.**
+- *Precedencia del sufijo* (no bloqueante de la crítica ronda 3): import directo > (ruta) > (lista). Un test que importa el fichero y además lo lee no lleva sufijo; uno que solo entraba como transitivo y además lo lee por ruta sube a directo con ` (ruta)`.
+- *«Resuelve» = primera base donde existe*, o donde es un cambiado borrado. Si un literal resuelve contra el directorio del test a un fichero que no cambió, no se prueba contra las otras bases.
+- *Tests declarados en `listas` que no existen en el head* (borrados) no se seleccionan, como los demás.
+- *Coste.* Con diff no vacío, los paquetes sin cambiados propios se listan y sus tests se leen para buscar literales. Es lectura sin ejecución.
+
+**Qué NO.** No sube el tope ni el plazo. No resuelve rutas construidas en tiempo de ejecución (variables, plantillas con interpolación) ni lecturas de directorio (`readdirSync`; asesoramiento#3721 y #4360 quedan fuera por construcción). La `listas` de asesoramiento (`vitest.shared-pool.json`) la declara su Architect.
+
+**Riesgos.** (a) Sobre-selección: un test que lee `page.tsx` como texto entra aunque el cambio no le afecte; lo acota el tope de 60 y estos guards son baratos. (b) `resolve(` casa también `Promise.resolve('x')`: el literal no resuelve a un fichero cambiado y se ignora. (c) Un consumidor con `listas` mal formada pasa a exit 2 en el script: es el mismo trato que `prioridad`.
+
+**Términos de AP-099.** (b): cada rojo determinista tras el LGTM cuesta el retry, una sesión de Creator y otra de Reviewer. Par de calidad: la fuga Creator → CI.
+
+**Criterio falsable (30 días, asesoramiento).**
+- 0 rojos de CI tras el LGTM cuyo test lea por ruta literal un fichero del diff.
+- Ramas con CI de PR en rojo tras el reintento ≤ 8 % (medido como arriba; el ≤ 5 % de AP-148 se evalúa con las posiciones 35, 36 y 37 mergeadas).
 - Banco verde.
 
 **Fecha.** 2026-12-01.

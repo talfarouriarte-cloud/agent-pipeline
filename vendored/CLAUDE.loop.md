@@ -39,7 +39,11 @@ comandos de typecheck/tests, zonas de rigor, ficheros congelados. -->
   cambiados por los paquetes de `.claude/related-tests.json` y
   selecciona (i) los tests que el diff toca y (ii) los que importan,
   directa o transitivamente, un fichero cambiado del paquete (grafo
-  estático de imports, con alias de `tsconfig` `paths`). El conjunto
+  estático de imports, con alias de `tsconfig` `paths`), más, como
+  directos, los que leen por ruta un fichero del diff (literal de
+  `readFileSync`/`resolve`/`join`/`new URL`) y los declarados en
+  `listas` del paquete cuyo JSON, o un fichero que nombra, cambia
+  (AP-157). El conjunto
   (b) de AP-124 se ejecuta así hasta el **tope de 60 tests por
   paquete** ((i) entero siempre; luego directos y transitivos por
   ruta, con los que casan la `prioridad` declarada del paquete
