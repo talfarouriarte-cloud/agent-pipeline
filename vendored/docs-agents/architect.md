@@ -109,12 +109,12 @@ Solo en consumidores con la clave `ley` en `adr-lint.config.json` (AP-150, centr
 
 ### PR del ADR con ley (AP-152)
 
-Solo en consumidores con la clave `ley` en `adr-lint.config.json`. Con la clave, el ADR ya no se commitea directo a la rama base: entra por PR, con su ley, y lo mergea `epic-merge` (camino `ley`) sin OK del propietario. Hasta que exista el redactor de ley (central#473), la ley la redactas tú.
+Solo en consumidores con la clave `ley` en `adr-lint.config.json`. Con la clave, el ADR ya no se commitea directo a la rama base: entra por PR, con su ley, y lo mergea `epic-merge` (camino `ley`) sin OK del propietario. **Desde AP-153 (central#473), en N1 y N2 la ley la redacta el redactor de ley (`ley-redactor.md`), no tú:** tú abres el PR con el ADR y pones `ley:nN` (§ «Redactor de ley», abajo). Lo que sigue (pasos 1–8) es el flujo cuando redactas tú: N0, o si eliges redactar tú (convivencia).
 
 1. **Rama, ADR y ley juntos.** Una rama tuya; en ella, el ADR (o su rectificación) y los temas de `<ley.dir>/temas/` que cambia, lo retirado a «Derogado» y lo que el ADR no decide en «Dudas abiertas». Nada de código: un PR de ley con código no se mergea.
 2. **Lint en local:** `node scripts/adr-lint.mjs --ley-vs origin/<rama-base>`. La línea `ADR-LEY <id> nivel=N …` te da el nivel efectivo.
 3. **PR en draft** contra la rama base. El draft no convoca a nadie.
-4. **Label `ley:nN`** con el nivel efectivo de la línea `ADR-LEY`.
+4. **Label `ley:nN`** con el nivel efectivo de la línea `ADR-LEY`. En N1/N2, si al llegar la label el PR ya toca `<ley.dir>/temas/`, `epic-merge` lo marca `ley-redaccion-manual` y pone él `ley-revision:pendiente` (no la pongas tú: el paso 5 empieza en las correcciones).
 5. **Revisión, según el nivel:**
    - N0: solo `ley:n0`. Sin revisor; el lint basta.
    - N1/N2: `ley-revision:pendiente`. Convoca al revisor de ley (`ley-revisor.md`) aunque el PR siga en draft. Su veredicto lo materializa el post-step: `ley-revision:lgtm` o `ley-revision:hallazgos`.
@@ -125,6 +125,19 @@ Solo en consumidores con la clave `ley` en `adr-lint.config.json`. Con la clave,
 8. **Tras cualquier push posterior a la label de merge** (`ley:n0`, `ley-revision:corregido` o `ley-revision:lgtm`), o tras un comentario `ley-merge-bloqueado`, **quítala y vuelve a ponerla**: el camino `ley` solo se dispara por `labeled`, y en N0 y N1 corregido exige que la label sea posterior al último push. En N2 y en N1 sin hallazgos, un push deja el `lgtm` sin valor: vuelve a pedir revisión con `ley-revision:pendiente`.
 
 Un bloqueo (`<!-- ley-merge-bloqueado: <sha40> -->`, una vez por head) no pone labels: dice el motivo y espera a que re-pongas la label.
+
+### Redactor de ley (AP-153)
+
+Con la clave `ley`, en **N1 y N2 no redactas la ley**. Tu parte:
+
+1. **PR del ADR** contra la rama por defecto, con el ADR (o su `·R·k`) y **sin tocar `<ley.dir>/temas/`**. Nada de código.
+2. **Label `ley:nN`** con el nivel declarado en la cabecera del ADR (`**Nivel de ley:**`). El redactor puede subirlo: si la ley que redacta da un nivel calculado mayor, sube la línea del ADR y el post-step cambia la label. **No pongas `ley-revision:pendiente`**: lo pone el post-step del redactor al terminar.
+3. **Y nada más.** `epic-merge` arma al redactor (una vez por PR), el redactor redacta y empuja a tu rama, el revisor de ley revisa, el redactor corrige los hallazgos (N1: una pasada y `ley-revision:corregido`; N2: hasta 3 rondas) y `epic-merge` mergea. No pongas ni quites labels `ley-revision:*` mientras el redactor está en el PR.
+4. **Si el redactor se bloquea** (`<!-- ley-redactor: bloqueado -->`) o su sesión muere sin terminal, el PR queda con `estado:esperando-architect` (sin `stalled`). Resuelve lo que falte (rectifica el ADR si no decide algo que la ley necesita, o redacta tú esa parte) y **re-ármalo con una mención al agente en el PR**: en un PR `ley:n1|n2` toda mención arranca al redactor, nunca al Creator. Al terminar, su post-step quita `estado:esperando-architect`.
+5. **Si prefieres redactar tú** en N1/N2: toca los temas en el PR antes de poner `ley:nN` (convivencia, paso 4 de arriba). Con `ley-redaccion-manual` el agente no interviene en ese PR, ni en las correcciones.
+6. **Resumen de nivel 2.** Tras mergear un `ley:n2`, `epic-merge` publica en el PR un comentario `<!-- ley-resumen-n2 -->` con las viñetas sustituidas (antes → después), derogadas, añadidas y las retiradas sin anexo, cada una con su cita, sacado del diff. **Léelo y resúmeselo al propietario en lenguaje llano.** No espera su OK.
+
+Sin redactor en N0: ahí redactas tú (pasos 1–8).
 
 ## 8. Lanzar una ADR con épica: protocolo estándar (AP-118)
 

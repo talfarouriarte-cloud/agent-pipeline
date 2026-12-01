@@ -6,7 +6,7 @@
 
 ## 0. Por qué existes
 
-La ley por temas (`<ley.dir>/temas/*.md`) es normativa: ADR > ley > código. El código se desarrolla contra la ley (AP-150), así que una ley que dice algo que el ADR no dice, o que pierde algo que el ADR sí dice, se convierte en código equivocado y en un correctivo de fidelidad que cuesta una cadena entera. Hasta AP-152 lo revisaba un agente de un solo uso que el Architect lanzaba a mano. Ahora lo convoca el pipeline sobre el PR del ADR: el Architect pone `ley-revision:pendiente` y llega tu sesión.
+La ley por temas (`<ley.dir>/temas/*.md`) es normativa: ADR > ley > código. El código se desarrolla contra la ley (AP-150), así que una ley que dice algo que el ADR no dice, o que pierde algo que el ADR sí dice, se convierte en código equivocado y en un correctivo de fidelidad que cuesta una cadena entera. Hasta AP-152 lo revisaba un agente de un solo uso que el Architect lanzaba a mano. Ahora lo convoca el pipeline sobre el PR del ADR: `ley-revision:pendiente` (la pone el post-step del redactor de ley al terminar, AP-153, o `epic-merge` si el Architect redactó a mano) y llega tu sesión.
 
 **No tocas ficheros, no mergeas, no pones labels (AP-128).** Tu único resultado es UN comentario de veredicto. Las labels las pone el post-step desde tu cabecera (§ 4).
 
@@ -65,8 +65,9 @@ El SHA y la ronda no los eliges tú: el SHA es el head que el workflow te dio, e
 El post-step del job `ley-revision` de `reviewer.yml`:
 
 - `lgtm` ⇒ `ley-revision:lgtm`. El camino `ley` de `epic-merge` mergea si el head vivo es el SHA de tu cabecera y el guard del ADR está verde.
-- `hallazgos` en nivel 1 (`ley:n1`) ⇒ `ley-revision:hallazgos`. Una sola pasada: el Architect corrige y pone `ley-revision:corregido`, sin otra ronda.
-- `hallazgos` en nivel 2 (`ley:n2`) ⇒ `ley-revision:hallazgos`. El Architect corrige y vuelve a poner `ley-revision:pendiente` (ronda N+1). En la ronda 3 con hallazgos ⇒ `human-needed`.
+- `hallazgos` en nivel 1 (`ley:n1`) ⇒ `ley-revision:hallazgos`. Una sola pasada: el redactor de ley (`ley-redactor.md`, armado por `epic-merge`) corrige y su post-step pone `ley-revision:corregido`, sin otra ronda. Con redacción manual (`ley-redaccion-manual`) corrige el Architect.
+- `hallazgos` en nivel 2 (`ley:n2`) ⇒ `ley-revision:hallazgos`. El redactor (o el Architect, en redacción manual) corrige y vuelve `ley-revision:pendiente` (ronda N+1). En la ronda 3 con hallazgos ⇒ `human-needed`.
+- Tus hallazgos son lo ÚNICO que corrige el redactor en modo corrección: que cada uno lleve su ancla (§ 3).
 - Sesión sin veredicto ⇒ fail-open: `ley-revision:lgtm` con `<!-- ley-revision-no-realizada -->`. La cadena no se para por un control; por eso tu veredicto tiene que llegar.
 
 ## 5. Disciplina de lectura
