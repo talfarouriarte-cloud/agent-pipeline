@@ -1208,8 +1208,9 @@ jobs:
 
   # ── Revisor de ley (AP-152, central#470, ruling mensual 2026-12-01 posición 31)
   # Job separado del Reviewer de código. Lo convoca SOLO `labeled` de
-  # `ley-revision:pendiente` (la pone el Architect del consumidor en el PR de su
-  # ADR, `architect.md` § «PR del ADR con ley»), y solo en repos con la clave
+  # `ley-revision:pendiente` (desde AP-153 la pone el post-step del redactor de
+  # ley de `claude-code.yml`, o `epic-merge` en convivencia con la redacción
+  # manual; el Architect solo fuera de ese camino), y solo en repos con la clave
   # `ley` en `adr-lint.config.json` de la base. SIN guard de draft, a propósito:
   # el Architect pide la revisión con el PR aún en draft (crítica r3 de #470,
   # no bloqueante); el `ready_for_review` no lo vuelve a convocar.
