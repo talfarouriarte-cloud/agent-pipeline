@@ -1198,6 +1198,7 @@ jobs:
               // labels se ignoran aquí (concurrency ya serializa).
               let labeledPr = null;
               if (context.eventName === 'pull_request' && context.payload.action === 'labeled') {
+                if (esDisparadorLey(context.payload.label?.name)) { await caminoLey(context.payload.pull_request, context.payload.label.name); return; }
                 if (context.payload.label?.name !== 'lgtm') return;
                 labeledPr = context.payload.pull_request;
                 if (labeledPr.state !== 'open' || labeledPr.merged) return;
@@ -1683,4 +1684,105 @@ jobs:
               // libre sin que este job arme a nadie. Corre en el MISMO step,
               // job y grupo de concurrencia que el camino primario.
               await sweepQueueAtExit();
+            }
+
+            // ── Camino `ley` (AP-152, central#470, ruling mensual 2026-12-01 posición
+            // 31): merge del PR del ADR con su ley, sin Reviewer de código ni CI de
+            // producto. Lo dispara el `labeled` de `ley-revision:lgtm`,
+            // `ley-revision:corregido` o `ley:n0`, y solo con la clave `ley` en
+            // `adr-lint.config.json` de la base y el PR contra la rama por defecto
+            // (si no, no-op: statu quo). Puerta sustituta del CI: el check
+            // `ley.guardCheck` (`registro` por defecto) en `success` sobre el head,
+            // leído por la API de Actions con el PAT (los stubs no conceden
+            // `checks: read` y pedirlo aquí rompería la flota, AP-022); en curso ⇒
+            // sondeo hasta 10 min. Respeta `pause-agents`/`human-needed`/
+            // `estado:esperando-architect` (AP-136 § 4) y `pausa-cola`, y nunca pone
+            // labels: un bloqueo deja `ley-merge-bloqueado: <sha40>` (una vez por
+            // head) y se reintenta re-poniendo la label. Decisión en
+            // `ley-revision.cjs` (banco `check-ley-revision.mjs`).
+            // Declaraciones de función (elevadas): viven al final del script para no
+            // adelantar `pulls.merge(` a las costuras que miden el orden de los gates.
+            function esDisparadorLey(nombre) { return ['ley-revision:lgtm', 'ley-revision:corregido', 'ley:n0'].includes(nombre); }
+            async function caminoLey(p0, trigger) {
+              let LR = null;
+              try { LR = require(`${process.env.GITHUB_WORKSPACE}/.epic-merge-central/vendored/scripts/ley-revision.cjs`); }
+              catch (e) { core.warning(`[epic-merge] ley-revision no disponible (${e.message}) — camino ley inactivo.`); return; }
+              const n = p0.number;
+              try {
+                if (p0.state !== 'open' || p0.merged) return;
+                let cfgLey = null;
+                try { cfgLey = await LR.cargarCfgLey({ github, owner, repo, ref: p0.base.ref }); }
+                catch (e) { await diag(n, `camino ley: \`adr-lint.config.json\` de \`${p0.base.ref}\` ilegible (${e.message}); no mergeo.`); return; }
+                if (!cfgLey) { core.info(`[epic-merge] ${trigger} sin clave ley en ${p0.base.ref}: no aplica.`); return; }
+                // Rama por defecto REAL del repo (payload), no el input `default_branch`
+                // (cosmético hasta aquí; el stub pasa `main` y asesoramiento usa
+                // `develop`). Con clave `ley` y otra base, el desajuste se ve en el PR.
+                const ramaDefecto = (context.payload.repository && context.payload.repository.default_branch) || process.env.IN_DEFAULT_BRANCH;
+                if (p0.base.ref !== ramaDefecto) { await diag(n, `camino ley: ${trigger} en PR contra \`${p0.base.ref}\`, que no es la rama por defecto \`${ramaDefecto}\`: no mergeo (AP-152).`); return; }
+                const { data: pf } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+                if (pf.state !== 'open' || pf.merged) return;
+                const sha = pf.head.sha;
+                const ficheros = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: n, per_page: 100 });
+                const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: n, per_page: 100 });
+                const eventos = await github.paginate(github.rest.issues.listEventsForTimeline, { owner, repo, issue_number: n, per_page: 100 });
+                const pausa = await enPausa();
+                // Runs de Actions del head: el guard (jobs) y la hora del push (el
+                // primer run nace con él; la fecha de committer puede ser anterior).
+                const runsHead = async () => (await github.rest.actions.listWorkflowRunsForRepo({ owner, repo, head_sha: sha, per_page: 50 })).data.workflow_runs || [];
+                const leerGuard = async (rs) => {
+                  const jobs = [];
+                  for (const r of rs || await runsHead()) {
+                    const { data: js } = await github.rest.actions.listJobsForWorkflowRun({ owner, repo, run_id: r.id, per_page: 100 });
+                    jobs.push(...(js.jobs || []));
+                  }
+                  return LR.estadoGuard(jobs, cfgLey.guardCheck);
+                };
+                let rs0 = null;
+                try { rs0 = await runsHead(); } catch (e) { core.warning(`[epic-merge] camino ley: runs del head ilegibles (${e.message}).`); }
+                const pushHead = (rs0 || []).map(r => r.created_at).filter(Boolean).sort()[0] || null;
+                const decidir = (guard) => LR.decidirMerge({ cfgLey, trigger, labels: pf.labels, pausaCola: !!pausa,
+                  baseRef: pf.base.ref, defaultBranch: ramaDefecto, ficheros, comments, headSha: sha, eventos, pushHead, guard });
+                // Primero todo lo que no es el guard (sin sondeo inútil).
+                let d = decidir('success');
+                if (d.accion === 'merge') {
+                  let guard = 'ausente';
+                  try { guard = await leerGuard(rs0); } catch (e) { core.warning(`[epic-merge] camino ley: lectura del guard falló (${e.message}).`); guard = 'ilegible'; }
+                  const t0 = Date.now();
+                  while (guard === 'en-curso' && Date.now() - t0 < LR.GUARD_SONDEO_MS) {
+                    await new Promise((res) => setTimeout(res, 30000));
+                    const { data: f } = await github.rest.pulls.get({ owner, repo, pull_number: n });
+                    if (f.head.sha !== sha || f.state !== 'open') { await diag(n, `camino ley: el head se movió (o el PR se cerró) mientras esperaba el guard sobre ${sha.slice(0, 7)}; no mergeo.`); return; }
+                    try { guard = await leerGuard(); } catch (e) { core.warning(`[epic-merge] camino ley: lectura del guard falló (${e.message}).`); }
+                  }
+                  if (guard === 'en-curso') guard = 'vencido';
+                  d = decidir(guard);
+                }
+                if (d.accion === 'no-aplica') { core.info(`[epic-merge] camino ley: ${d.motivo}.`); return; }
+                if (d.accion === 'hold') {
+                  if ((pf.labels || []).some(l => l.name === 'pause-agents' || l.name === 'human-needed')) pausado = true;
+                  await diag(n, `camino ley: ${d.motivo} (AP-152).`); return;
+                }
+                if (d.accion === 'bloqueado') {
+                  if (!LR.yaBloqueado(comments, sha)) await github.rest.issues.createComment({ owner, repo, issue_number: n, body: LR.textoBloqueo(sha, d.motivo) });
+                  await diag(n, `camino ley: no mergeo — ${d.motivo} (AP-152).`); return;
+                }
+                if (process.env.IN_AUTOMERGE !== 'true') { await diag(n, `camino ley: condiciones verdes (${d.motivo}), pero automerge=false en este repo: el merge es humano (AP-012).`); return; }
+                if (pf.draft) {
+                  await github.graphql('mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }', { id: pf.node_id });
+                }
+                try {
+                  await github.rest.pulls.merge({ owner, repo, pull_number: n, merge_method: 'squash', sha, commit_title: `${pf.title} (#${n})` });
+                } catch (e) {
+                  await diag(n, e && e.status === 409
+                    ? `camino ley: head movido entre la decisión y el merge (${sha.slice(0, 7)}; ${e.message}) — no mergeo; vuelve a poner la label de merge.`
+                    : `camino ley: MERGE FALLÓ: ${e && e.message} (¿protección de rama?).`);
+                  return;
+                }
+                mergeEnEsteJob = true;
+                try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${pf.head.ref}` }); } catch (e) {}
+                await diag(n, `MERGEADO por el camino ley (AP-152): ${trigger} sobre ${sha.slice(0, 7)}, ${d.motivo}.`);
+              } catch (e) {
+                core.warning('[epic-merge] camino ley: ' + (e && e.message));
+                await diag(n, 'camino ley: excepción no esperada: ' + (e && e.message));
+              }
             }

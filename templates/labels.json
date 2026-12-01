@@ -180,6 +180,41 @@
     "description": "AP-150: arm retenido por la puerta de ley; la quita el Watchdog al aterrizar la ley"
   },
   {
+    "name": "ley:n0",
+    "color": "c5def5",
+    "description": "AP-152: PR de ADR con ley de nivel 0; sin revisor, la label dispara el merge (Architect)"
+  },
+  {
+    "name": "ley:n1",
+    "color": "bfd4f2",
+    "description": "AP-152: PR de ADR con ley de nivel 1; una pasada del revisor de ley (Architect)"
+  },
+  {
+    "name": "ley:n2",
+    "color": "5319e7",
+    "description": "AP-152: PR de ADR con ley de nivel 2; hasta 3 rondas del revisor de ley (Architect)"
+  },
+  {
+    "name": "ley-revision:pendiente",
+    "color": "fbca04",
+    "description": "AP-152: convoca al revisor de ley (la pone el Architect; la retira el post-step)"
+  },
+  {
+    "name": "ley-revision:hallazgos",
+    "color": "d93f0b",
+    "description": "AP-152: el revisor de ley tiene hallazgos; corrige el Architect"
+  },
+  {
+    "name": "ley-revision:lgtm",
+    "color": "0e8a16",
+    "description": "AP-152: ley revisada sin hallazgos en el head; dispara el camino ley de epic-merge"
+  },
+  {
+    "name": "ley-revision:corregido",
+    "color": "1d76db",
+    "description": "AP-152: N1 corregido tras hallazgos (una pasada); dispara el camino ley de epic-merge"
+  },
+  {
     "name": "launch-hold",
     "color": "fbca04",
     "description": "LGTM que condiciona el eslabón siguiente; epic-merge no lanza launch-next"
