@@ -2556,6 +2556,53 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const issue_number = context.payload.issue.number;
+            // AP-160 (central#467 + #459): exclusión por run vivo. Este step corre
+            // en CUALQUIER run sobre el panel; un run ajeno (un comentario que
+            // dispara un run de un minuto con la sesión del Auditor viva) veía el
+            // panel sin informe y re-armaba (asesoramiento#4055/#4095/#4293/#4328).
+            // Otros runs vivos de este workflow sobre el panel: filtro anti-fantasma
+            // del Gate 0 (`runsVivos`, AP-081) en cada lectura e identidad run a run
+            // con `itemsEnVuelo` (AP-149); un run no ubicable (`global`) no cuenta.
+            // Desempate por antigüedad (como `check_flight`): un ANTERIOR vivo ⇒
+            // este step no hace nada; solo POSTERIORES ⇒ espera (20 s × 9) y evalúa.
+            // Fallo al listar o módulo no cargable ⇒ se evalúa como antes (warning).
+            let EV = null;
+            for (const p of [`${process.env.GITHUB_WORKSPACE}/.cola-central/vendored/scripts/en-vuelo.cjs`, `${process.env.GITHUB_WORKSPACE}/scripts/en-vuelo.cjs`]) {
+              try { EV = require(p); break; } catch (e) { /* siguiente ubicación */ }
+            }
+            const otrosVivos = async () => {
+              if (!EV || typeof EV.runsVivos !== 'function' || typeof EV.itemsEnVuelo !== 'function') {
+                core.warning(`auditoría #${issue_number}: en-vuelo.cjs no cargable o sin runsVivos/itemsEnVuelo — se evalúa el panel sin exclusión (AP-160 §3).`);
+                return null;
+              }
+              try {
+                const vivos = [];
+                for (const status of ['in_progress', 'queued']) {
+                  const { data } = await github.rest.actions.listWorkflowRunsForRepo({ owner, repo, status, per_page: 100 });
+                  const propios = ((data && data.workflow_runs) || []).filter(r => r && r.name === context.workflow && r.id !== context.runId);
+                  vivos.push(...await EV.runsVivos({ github, O: { owner, repo }, runs: propios, status }));
+                }
+                const panel = [{ number: issue_number, title: context.payload.issue.title }];
+                const delPanel = vivos.filter(r => {
+                  const x = EV.itemsEnVuelo([r], { issues: panel, workflows: { creator: context.workflow } });
+                  return !x.global && x.items.has(issue_number);
+                });
+                return { anteriores: delPanel.filter(r => r.id < context.runId), posteriores: delPanel.filter(r => r.id > context.runId) };
+              } catch (e) {
+                core.warning(`auditoría #${issue_number}: runs vivos ilegibles (${e.message}) — se evalúa el panel sin exclusión (AP-160 §3).`);
+                return null;
+              }
+            };
+            let otros = await otrosVivos();
+            for (let i = 0; otros && !otros.anteriores.length && otros.posteriores.length && i < 9; i++) {
+              await new Promise(res => setTimeout(res, 20000));
+              otros = await otrosVivos();
+            }
+            if (otros && otros.anteriores.length) {
+              core.notice(`auditoría #${issue_number}: run anterior vivo sobre el panel (${otros.anteriores.map(r => r.id).join(', ')}) — este step no actúa; lo evalúa ese run al terminar (AP-160).`);
+              return;
+            }
+            const posterioresVivos = !!(otros && otros.posteriores.length);
             // Verificación de estado materializado (2026-07-13, finplan#1296:
             // el post-step etiquetaba a ciegas y una sesión `success` que no
             // publicó informe consumó un panel fantasma en #1295 — 2ª instancia
@@ -2574,6 +2621,10 @@ jobs:
             // HAS_REPORT no cambia.
             const NO_INFORME = /<!--\s*(?:informe-no-publicado|audit-parcial:[^>]*)\s*-->/;
             const published = comments.some(c => HAS_REPORT.test(c.body || '') && !NO_INFORME.test(c.body || ''));
+            if (!published && posterioresVivos) {
+              core.notice(`auditoría #${issue_number}: sin informe y run posterior vivo tras la espera (${otros.posteriores.map(r => r.id).join(', ')}) — ni re-arm ni stalled; lo evalúa ese run al terminar (AP-160).`);
+              return;
+            }
             if (!published) {
               // AP-127 (central#356): un único re-arm automático por panel. La
               // sesión del Auditor que termina VIVA sin informe (asesoramiento#2983:
