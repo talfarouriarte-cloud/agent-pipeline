@@ -19,13 +19,43 @@
 //  (g) alias de `tsconfig` `paths` resuelto;
 //  (h) timeout simulado (subproceso real) ⇒ `tiempo-agotado`;
 //  (i) segunda ejecución sobre otro head ⇒ PATCH del mismo comentario.
+// Casos de AP-154 (central#468/#447: dos pasadas, plazo repartido, `prioridad`),
+// con `exec` y reloj simulados:
+//  (p-a) dos paquetes, el primero tarda más que el plazo entero, un test del
+//        diff en cada uno ⇒ los dos se ejecutan; `tiempo-agotado` sin sufijo;
+//  (p-b) la primera pasada sola agota el plazo ⇒ `tiempo-agotado diff-incompleto`;
+//  (p-c) reparto: el primero termina pronto ⇒ el segundo recibe lo sobrante;
+//  (p-d) `prioridad`: un transitivo que casa va antes que un directo que no
+//        (también frente al corte del tope); los del diff siguen primero;
+//  (p-e) `prioridad` no añade tests fuera de la selección del grafo;
+//  (p-f) sin `prioridad` y un solo paquete ⇒ orden y marcador de antes;
+//  (p-g) `MARCA_RE` con y sin cada sufijo; `marcador()` los emite en orden;
+//  (p-h) `prioridad` mal formada ⇒ error de configuración.
+// Casos de AP-157 (central#441/#465: aristas que no son imports), con etiquetas
+// (r-*) propias para no chocar con las de arriba; la letra es la del ruling:
+//  (r-a) `readFileSync(resolve(__dirname, '../page.tsx'))` y diff en `page.tsx`
+//        ⇒ directo; (r-b) `new URL('./x.css', import.meta.url)` ⇒ seleccionado;
+//  (r-c) literal que no resuelve ⇒ ignorado; (r-d) literal en un no-test ⇒ sin
+//        arista; (r-e) test de A que lee un cambiado de B, A sin cambios ⇒ A no
+//        se omite; (r-f) fichero leído que el diff borra ⇒ seleccionado;
+//  (r-g) `listas`: JSON tocado, fichero listado tocado, diff ajeno; (r-h)
+//        `listas` mal formada ⇒ error; (r-i) sin aristas ⇒ selección de antes;
+//  (r-j) aristas por encima del tope ⇒ declarados; (r-k) `join` con varios
+//        literales; (r-l)/(r-m) literal que solo resuelve contra la raíz del
+//        paquete / del repo; (r-n) sufijos ` (ruta)`/` (lista)` en `cuerpo()`;
+//  (r-o) paquete sin cambios cuyo JSON (fuera del paquete) cambia ⇒ no se
+//        omite; (r-p)/(r-q) test de `listas` fuera del `dir` / que no casa el
+//        glob ⇒ error; (r-r)/(r-s) cadena del JSON que solo resuelve contra la
+//        raíz del paquete / del repo.
 // Costuras del motor (`claude-code.yml`, predicado `isRelatedTests` compartido):
 //  (j) tracking comment antes y `related-tests` después ⇒ `last` es el tracking;
 //  (k) 8 comentarios de ronda + 1 `related-tests` ⇒ el recuento del cap da 8;
 //  (l) `<!-- related-tests` fuera del inicio del cuerpo NO se excluye.
 // Costuras de mandato: `reviewer.md` (tres reglas de contenido con su hallazgo
 // literal y la regla del marcador del head), `creator.md` y `CLAUDE.loop.md`
-// (ejecutar antes de (c) y en cada turno que empuja, antes del cierre).
+// (ejecutar antes de (c) y en cada turno que empuja, antes del cierre); y de
+// AP-154: `diff-incompleto` en `reviewer.md`, `creator.md`, `protocol.md` y
+// `CLAUDE.loop.md`.
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -202,6 +232,250 @@ const CONF = (pkgs) => JSON.stringify(pkgs.map((dir) => ({ dir, runner: 'npx vit
   ok(p1.metodo === 'POST' && p2.metodo === 'PATCH' && p2.id === p1.id && comentarios.length === 2 && comentarios[1].body === b2, '(i) segunda ejecución ⇒ PATCH del mismo id, no POST');
 }
 
+// ── AP-154. Reloj simulado: cada lote cuesta `coste(cmd, cwd)` ms; si pasa del
+// plazo, el reloj avanza el plazo y el lote se agota (como el SIGKILL real).
+const simulado = (coste) => {
+  let t = 0;
+  const llamadas = [];
+  const exec = async (cmd, cwd, plazo) => {
+    llamadas.push({ cmd, cwd, plazo });
+    if (plazo <= 0) return { code: null, salida: '', agotado: true };
+    const c = coste(cmd, cwd);
+    if (c > plazo) { t += plazo; return { code: null, salida: '', agotado: true }; }
+    t += c;
+    return { code: 0, salida: '', agotado: false };
+  };
+  return { llamadas, exec, reloj: () => t };
+};
+const DOS = {
+  '.claude/related-tests.json': CONF(['packages/app', 'packages/engine']),
+  'packages/app/src/a.ts': 'export const a = 1;\n',
+  'packages/app/src/a.test.ts': "import { a } from './a';\n",
+  'packages/app/src/b.test.ts': "import { a } from './a';\n",
+  'packages/engine/src/e.ts': 'export const e = 1;\n',
+  'packages/engine/src/e.test.ts': "import { e } from './e';\n",
+  'packages/engine/src/f.test.ts': "import { e } from './e';\n",
+};
+const DOS_CAMBIADOS = ['packages/app/src/a.ts', 'packages/app/src/a.test.ts', 'packages/engine/src/e.ts', 'packages/engine/src/e.test.ts'];
+const hechos = (r, dir) => r.paquetes.find((p) => p.dir === dir)?.hechos;
+
+// (p-a) el primero tarda más que el plazo entero en su resto.
+{
+  const d = fixture(DOS);
+  const { llamadas, exec, reloj } = simulado((cmd) => (cmd.includes('b.test.ts') ? 10_000 : 100));
+  const r = await RT.relatedTests({ cwd: d, cambiados: DOS_CAMBIADOS, timeoutMs: 1000, exec, reloj });
+  ok(igual(llamadas.slice(0, 2).map((l) => l.cmd), ["npx vitest run 'src/a.test.ts'", "npx vitest run 'src/e.test.ts'"]), '(p-a) primera pasada: los tests del diff de los dos paquetes, en el orden de la config');
+  ok(igual(hechos(r, 'packages/app'), ['src/a.test.ts']) && igual(hechos(r, 'packages/engine'), ['src/e.test.ts', 'src/f.test.ts']), '(p-a) los dos tests del diff ejecutados; el segundo paquete usa su parte del plazo');
+  const m = RT.marcador({ sha: 'a'.repeat(40), ...r });
+  ok(r.resultado === 'tiempo-agotado' && r.diffIncompleto === false && !m.includes('diff-incompleto') && r.declarados === 1, '(p-a) `tiempo-agotado` sin `diff-incompleto`');
+}
+
+// (p-b) la primera pasada sola agota el plazo.
+{
+  const d = fixture(DOS);
+  const { exec, reloj } = simulado((cmd) => (cmd.includes('a.test.ts') ? 5000 : 100));
+  const r = await RT.relatedTests({ cwd: d, cambiados: DOS_CAMBIADOS, timeoutMs: 1000, exec, reloj });
+  const m = RT.marcador({ sha: 'a'.repeat(40), ...r });
+  ok(r.resultado === 'tiempo-agotado' && r.diffIncompleto === true && igual(hechos(r, 'packages/engine'), [])
+    && m.endsWith(' tiempo-agotado ejecutados=0 declarados=4 diff-incompleto -->') && RT.MARCA_RE.exec(m)?.[6] === ' diff-incompleto', '(p-b) primera pasada agotada ⇒ `tiempo-agotado diff-incompleto`');
+  ok(RT.cuerpo('a'.repeat(40), r).includes('Quedaron tests del diff sin ejecutar'), '(p-b) el cuerpo lo dice en prosa');
+}
+
+// (p-c) reparto: el primero termina pronto y el segundo recibe lo sobrante.
+{
+  const d = fixture(DOS);
+  const { llamadas, exec, reloj } = simulado(() => 1);
+  const r = await RT.relatedTests({ cwd: d, cambiados: DOS_CAMBIADOS, timeoutMs: 1000, exec, reloj });
+  const plazo = (t) => llamadas.find((l) => l.cmd.endsWith(`'src/${t}'`))?.plazo;
+  // Tras la primera pasada (2 ms) quedan 998: el app recibe la mitad (499) y gasta 1;
+  // el engine recibe todo lo que queda (997), no la otra mitad.
+  ok(r.resultado === 'verde' && plazo('a.test.ts') === 1000 && plazo('e.test.ts') === 999 && plazo('b.test.ts') === 499 && plazo('f.test.ts') === 997,
+    '(p-c) segunda pasada a partes iguales; lo que el primero no gasta pasa al siguiente');
+}
+
+// (p-d)/(p-e) prioridad.
+{
+  const d = fixture({
+    '.claude/related-tests.json': JSON.stringify([{ dir: '.', runner: 'npx vitest run', tests: 'src/**/*.test.ts', prioridad: ['src/golden/**'] }]),
+    'src/a.ts': 'export const a = 1;\n',
+    'src/a.test.ts': "import { a } from './a';\n",
+    'src/z.test.ts': "import { a } from './a';\n",
+    'src/m.ts': "import { a } from './a';\nexport const m = a;\n",
+    'src/golden/g.test.ts': "import { m } from '../m';\n",
+    'src/golden/h.test.ts': 'export const h = 1;\n',
+  });
+  const { llamadas, exec } = espia();
+  const r = await RT.relatedTests({ cwd: d, cambiados: ['src/a.ts', 'src/a.test.ts'], exec });
+  ok(igual(llamadas.map((l) => l.cmd), ["npx vitest run 'src/a.test.ts'", "npx vitest run 'src/golden/g.test.ts' 'src/z.test.ts'"]), '(p-d) diff primero; el transitivo prioritario antes que el directo que no casa');
+  ok(!llamadas.some((l) => l.cmd.includes('h.test.ts')) && r.ejecutados === 3, '(p-e) `prioridad` no añade un test que casa el glob pero el grafo no seleccionó');
+  // Frente al tope: el prioritario entra antes del corte, el directo se declara.
+  const inv = new Map([['a.ts', new Set(['z.test.ts', 'm.ts'])], ['m.ts', new Set(['golden/g.test.ts'])]]);
+  const sel = RT.seleccionar({ cambiados: ['a.ts', 'a.test.ts'], ficheros: ['a.ts', 'a.test.ts', 'm.ts', 'z.test.ts', 'golden/g.test.ts'],
+    esTest: (f) => f.endsWith('.test.ts'), inv, tope: 2, prioritario: (f) => f.startsWith('golden/') });
+  ok(igual(sel.ejecutar, ['a.test.ts', 'golden/g.test.ts']) && igual(sel.declarar, ['z.test.ts']), '(p-d) la prioridad reordena antes del corte del tope');
+}
+
+// (p-f) regresión: un paquete sin `prioridad` ⇒ el orden y el marcador de antes.
+{
+  const fich = { '.claude/related-tests.json': CONF(['.']), 'src/a.ts': 'export const a = 1;\n', 'src/m.ts': "import { a } from './a';\n", 'src/d.test.ts': '' };
+  for (let i = 0; i < 30; i++) fich[`src/x${String(i).padStart(2, '0')}.test.ts`] = i % 2 ? "import { a } from './a';\n" : "import { m } from './m';\n";
+  const d = fixture(fich);
+  const { llamadas, exec } = espia();
+  const r = await RT.relatedTests({ cwd: d, cambiados: ['src/a.ts', 'src/d.test.ts'], exec });
+  const orden = llamadas.flatMap((l) => [...l.cmd.matchAll(/'([^']+)'/g)].map((m) => m[1]));
+  const impares = Array.from({ length: 15 }, (_, i) => `src/x${String(2 * i + 1).padStart(2, '0')}.test.ts`);
+  const pares = Array.from({ length: 15 }, (_, i) => `src/x${String(2 * i).padStart(2, '0')}.test.ts`);
+  ok(igual(orden, ['src/d.test.ts', ...impares, ...pares]) && RT.marcador({ sha: 'f'.repeat(40), ...r }) === `<!-- related-tests: ${'f'.repeat(40)} verde ejecutados=31 declarados=0 -->`,
+    '(p-f) sin `prioridad`: diff, directos y transitivos por ruta; marcador sin sufijos');
+  const { exec: ex2, reloj } = simulado((cmd) => (cmd.includes('x00') ? 5000 : 1));
+  const r2 = await RT.relatedTests({ cwd: d, cambiados: ['src/a.ts', 'src/d.test.ts'], timeoutMs: 1000, exec: ex2, reloj });
+  ok(RT.marcador({ sha: 'f'.repeat(40), ...r2 }) === `<!-- related-tests: ${'f'.repeat(40)} tiempo-agotado ejecutados=1 declarados=30 -->`, '(p-f) un paquete agotado tras el diff: el marcador de antes');
+}
+
+// (p-g) MARCA_RE y marcador() con y sin cada sufijo.
+{
+  const sha = 'c'.repeat(40);
+  for (const tope of [false, true]) for (const diffIncompleto of [false, true]) {
+    const m = RT.marcador({ sha, resultado: 'tiempo-agotado', ejecutados: 1, declarados: 2, tope, diffIncompleto });
+    const g = RT.MARCA_RE.exec(m);
+    ok(!!g && (g[5] === ' tope-superado-por-diff') === tope && (g[6] === ' diff-incompleto') === diffIncompleto, `(p-g) marcador tope=${tope} diff-incompleto=${diffIncompleto}`);
+  }
+  ok(!RT.MARCA_RE.test(`<!-- related-tests: ${sha} tiempo-agotado ejecutados=1 declarados=2 diff-incompleto tope-superado-por-diff -->`), '(p-g) los sufijos en otro orden no casan');
+}
+
+// (p-h) `prioridad` mal formada ⇒ error de configuración.
+for (const prioridad of ['src/**', [''], [1], {}]) {
+  const d = fixture({ '.claude/related-tests.json': JSON.stringify([{ dir: '.', runner: 'x', tests: '**/*.test.ts', prioridad }]), 'a.test.ts': '' });
+  const { llamadas, exec } = espia();
+  let error = null;
+  try { await RT.relatedTests({ cwd: d, cambiados: ['a.test.ts'], exec }); } catch (e) { error = e; }
+  ok(/`prioridad` de `\.` no es un array de globs/.test(error?.message ?? '') && llamadas.length === 0, `(p-h) prioridad ${JSON.stringify(prioridad)} ⇒ error de configuración`);
+}
+
+// ── AP-157. Aristas (ruta) y (lista).
+const APP = { dir: 'packages/app', runner: 'npx vitest run', tests: 'src/**/*.test.{ts,tsx}' };
+const ENG = { dir: 'packages/engine', runner: 'npx vitest run', tests: 'src/**/*.test.{ts,tsx}' };
+const rt = async (ficheros, cambiados, config = [APP, ENG]) => {
+  const d = fixture({ '.claude/related-tests.json': JSON.stringify(config), ...ficheros });
+  const { llamadas, exec } = espia();
+  const r = await RT.relatedTests({ cwd: d, cambiados, exec });
+  const corridos = llamadas.flatMap((l) => [...l.cmd.matchAll(/'([^']+)'/g)].map((m) => `${l.cwd.slice(d.length + 1) || '.'}/${m[1]}`));
+  return { r, corridos, pk: (dir) => r.paquetes.find((p) => p.dir === dir) };
+};
+const PAGE = 'packages/app/src/app/page.tsx';
+const BASE_APP = { [PAGE]: 'export default 1;\n', 'packages/app/src/otro.test.ts': 'export {};\n' };
+
+// (r-a) resolve(__dirname, '../page.tsx') desde el directorio del test.
+{
+  const { r, corridos, pk } = await rt({ ...BASE_APP, 'packages/app/src/app/guard/a33.test.ts': "import { readFileSync } from 'node:fs';\nconst src = readFileSync(resolve(__dirname, '../page.tsx'), 'utf8');\n" }, [PAGE]);
+  ok(igual(corridos, ['packages/app/src/app/guard/a33.test.ts']) && igual(pk('packages/app').via, { 'src/app/guard/a33.test.ts': 'ruta' }) && r.ejecutados === 1, '(r-a) test que lee por ruta un fichero del diff ⇒ seleccionado como directo (ruta)');
+}
+// (r-b) new URL con import.meta.url; sin import.meta.url no crea arista.
+{
+  const { corridos } = await rt({ 'packages/app/src/x.css': 'a{}', 'packages/app/src/css.test.ts': "const u = new URL('./x.css', import.meta.url);\n",
+    'packages/app/src/web.test.ts': "const u = new URL('./x.css', 'https://example.com/');\n" }, ['packages/app/src/x.css']);
+  ok(igual(corridos, ['packages/app/src/css.test.ts']), '(r-b) `new URL(…, import.meta.url)` ⇒ seleccionado (y sin `import.meta.url`, no)');
+}
+// (r-c) literal que no resuelve ⇒ ignorado sin error; (r-d) literal en un no-test ⇒ sin arista.
+{
+  const { r, corridos } = await rt({ ...BASE_APP, 'packages/app/src/c.test.ts': "readFileSync(resolve(__dirname, '../../no/existe.tsx'));\nreadFileSync(`${x}/page.tsx`);\n",
+    'packages/engine/src/lector.ts': "export const s = readFileSync(resolve(__dirname, '../../app/src/app/page.tsx'));\n" }, [PAGE]);
+  ok(r.resultado === 'verde' && corridos.length === 0, '(r-c) literal que no resuelve (o con interpolación) ⇒ ignorado, sin error');
+  ok(r.paquetes.find((p) => p.dir === 'packages/engine')?.omitido === true, '(r-d) literal en un fichero que no es test ⇒ no crea arista (su paquete sigue omitido)');
+  ok(RT.aristasRuta({ dir: 'packages/engine', tests: ['src/lector.ts'], leer: () => "readFileSync('../../app/src/app/page.tsx')", existe: () => false, cambiadosRepo: new Set([PAGE]) }).size === 1,
+    '(r-d) control: el mismo literal sí crea arista si el fichero se escanea como test');
+}
+// (r-e) test de engine lee un cambiado de app; engine sin cambios ⇒ no se omite.
+{
+  const { corridos, pk } = await rt({ ...BASE_APP, 'packages/engine/src/e.ts': '', 'packages/engine/src/cruce.test.ts': "readFileSync(join(__dirname, '../../app/src/app/page.tsx'));\n" }, [PAGE]);
+  ok(pk('packages/engine').omitido !== true && igual(corridos, ['packages/engine/src/cruce.test.ts']), '(r-e) paquete sin cambios propios con un test que lee un cambiado de otro ⇒ no se omite');
+}
+// (r-f) fichero leído por ruta que el diff borra.
+{
+  const { corridos } = await rt({ 'packages/app/src/borra.test.ts': "readFileSync(resolve(__dirname, './viejo.json'));\n" }, ['packages/app/src/viejo.json']);
+  ok(igual(corridos, ['packages/app/src/borra.test.ts']), '(r-f) fichero leído por ruta que el diff borra ⇒ seleccionado');
+}
+// (r-g)/(r-r)/(r-s) listas.
+{
+  const LISTA = { ...APP, listas: [{ json: 'packages/app/vitest.shared-pool.json', tests: ['packages/app/src/pool.test.ts'] }] };
+  const fich = { 'packages/app/vitest.shared-pool.json': JSON.stringify({ ficheros: ['src/mc/a.test.ts'], repo: ['packages/app/src/mc/b.ts'] }),
+    'packages/app/src/pool.test.ts': 'export {};\n', 'packages/app/src/mc/a.test.ts': '', 'packages/app/src/mc/b.ts': '', 'packages/app/src/ajeno.ts': '' };
+  const json = await rt(fich, ['packages/app/vitest.shared-pool.json'], [LISTA]);
+  ok(igual(json.corridos, ['packages/app/src/pool.test.ts']) && igual(json.pk('packages/app').via, { 'src/pool.test.ts': 'lista' }), '(r-g) diff toca el JSON ⇒ tests de la lista seleccionados (lista)');
+  const listado = await rt(fich, ['packages/app/src/mc/a.test.ts'], [LISTA]);
+  ok(igual(listado.corridos, ['packages/app/src/mc/a.test.ts', 'packages/app/src/pool.test.ts']), '(r-g) diff toca un fichero listado ⇒ seleccionados');
+  const ajeno = await rt(fich, ['packages/app/src/ajeno.ts'], [LISTA]);
+  ok(ajeno.corridos.length === 0, '(r-g) diff ajeno a la lista ⇒ no');
+  ok(igual(listado.pk('packages/app').via, { 'src/pool.test.ts': 'lista' }), '(r-r) cadena del JSON que solo resuelve contra la raíz del paquete ⇒ seleccionados');
+  const repo = await rt(fich, ['packages/app/src/mc/b.ts'], [LISTA]);
+  ok(igual(repo.corridos, ['packages/app/src/pool.test.ts']), '(r-s) cadena del JSON que solo resuelve contra la raíz del repo ⇒ seleccionados');
+}
+// (r-o) JSON fuera del paquete; paquete sin cambios propios.
+{
+  const LISTA = { ...APP, listas: [{ json: 'config/pool.json', tests: ['packages/app/src/pool.test.ts'] }] };
+  const { corridos, pk } = await rt({ 'config/pool.json': '[]', 'packages/app/src/pool.test.ts': '' }, ['config/pool.json'], [LISTA, ENG]);
+  ok(pk('packages/app').omitido !== true && igual(corridos, ['packages/app/src/pool.test.ts']), '(r-o) JSON de `listas` fuera del paquete cambia ⇒ el paquete no se omite');
+}
+// (r-h)/(r-p)/(r-q) listas mal formadas ⇒ error de configuración, sin ejecutar.
+for (const [caso, listas, re] of [
+  ['(r-h) no es array', { json: 'a.json', tests: [] }, /`listas` de `packages\/app` no es un array/],
+  ['(r-h) sin `json`', [{ tests: ['packages/app/src/a.test.ts'] }], /`listas` de `packages\/app` no es un array/],
+  ['(r-h) `tests` vacío', [{ json: 'a.json', tests: [] }], /`listas` de `packages\/app` no es un array/],
+  ['(r-h) `tests` con no-cadena', [{ json: 'a.json', tests: [1] }], /`listas` de `packages\/app` no es un array/],
+  ['(r-p) test fuera del `dir`', [{ json: 'a.json', tests: ['packages/engine/src/e.test.ts'] }], /fuera del `dir` del paquete/],
+  ['(r-p) test con `..`', [{ json: 'a.json', tests: ['packages/app/../engine/src/e.test.ts'] }], /fuera del `dir` del paquete/],
+  ['(r-q) test que no casa el glob', [{ json: 'a.json', tests: ['packages/app/scripts/x.test.ts'] }], /no casa su glob `tests`/],
+]) {
+  const d = fixture({ '.claude/related-tests.json': JSON.stringify([{ ...APP, listas }]), 'packages/app/src/a.test.ts': '' });
+  const { llamadas, exec } = espia();
+  let error = null;
+  try { await RT.relatedTests({ cwd: d, cambiados: ['packages/app/src/a.test.ts'], exec }); } catch (e) { error = e; }
+  ok(re.test(error?.message ?? '') && llamadas.length === 0, `${caso} ⇒ error de configuración`);
+}
+// (r-i) regresión: sin aristas nuevas, la selección de antes.
+{
+  const fich = { 'src/a.ts': 'export const a = 1;\n', 'src/m.ts': "import { a } from './a';\n", 'src/d.test.ts': "readFileSync(resolve(__dirname, './m.ts'));\n" };
+  for (let i = 0; i < 6; i++) fich[`src/x${i}.test.ts`] = i % 2 ? "import { a } from './a';\n" : "import { m } from './m';\n";
+  const { r, corridos } = await rt(fich, ['src/a.ts', 'src/d.test.ts'], [{ dir: '.', runner: 'npx vitest run', tests: 'src/**/*.test.ts' }]);
+  ok(igual(corridos, ['./src/d.test.ts', './src/x1.test.ts', './src/x3.test.ts', './src/x5.test.ts', './src/x0.test.ts', './src/x2.test.ts', './src/x4.test.ts'])
+    && igual(r.paquetes[0].via, {}), '(r-i) sin aristas nuevas en el diff ⇒ selección idéntica (un literal hacia un no-cambiado no cuenta)');
+}
+// (r-j) aristas por encima del tope ⇒ declarados, `tope` como hoy.
+{
+  const fich = { ...BASE_APP };
+  for (let i = 0; i < 62; i++) fich[`packages/app/src/g/t${String(i).padStart(2, '0')}.test.ts`] = "readFileSync(resolve(__dirname, '../app/page.tsx'));\n";
+  const { r, pk } = await rt(fich, [PAGE]);
+  ok(pk('packages/app').ejecutar.length === 60 && igual(pk('packages/app').declarar, ['src/g/t60.test.ts', 'src/g/t61.test.ts']) && r.declarados === 2 && r.tope === false, '(r-j) aristas por encima del tope ⇒ declaradas, sin `tope-superado-por-diff`');
+  const b = RT.cuerpo('d'.repeat(40), r);
+  const decl = b.slice(b.indexOf('declarados (los cubre el CI)'));
+  ok(decl.includes('- `packages/app/src/g/t60.test.ts` (ruta)'), '(r-n) el sufijo ` (ruta)` también en «declarados»');
+}
+// (r-k) varios literales unidos con `/`.
+{
+  const { corridos } = await rt({ ...BASE_APP, 'packages/app/src/x/v.test.ts': "readFileSync(join(__dirname, '..', 'app', 'page.tsx'), 'utf8');\n" }, [PAGE]);
+  ok(igual(corridos, ['packages/app/src/x/v.test.ts']), "(r-k) `join(__dirname, '..', 'app', 'page.tsx')` ⇒ seleccionado");
+}
+// (r-l)/(r-m) bases de resolución.
+{
+  const l = await rt({ ...BASE_APP, 'packages/app/src/deep/l.test.ts': "readFileSync('src/app/page.tsx');\n" }, [PAGE]);
+  ok(igual(l.corridos, ['packages/app/src/deep/l.test.ts']), '(r-l) literal que solo resuelve contra la raíz del paquete ⇒ seleccionado');
+  const m = await rt({ ...BASE_APP, 'packages/app/src/deep/m.test.ts': "readFileSync('packages/app/src/app/page.tsx');\n" }, [PAGE]);
+  ok(igual(m.corridos, ['packages/app/src/deep/m.test.ts']), '(r-m) literal que solo resuelve contra la raíz del repo ⇒ seleccionado');
+  // Orden: si el literal resuelve antes contra el directorio del test a un fichero no cambiado, manda ese.
+  const o = await rt({ ...BASE_APP, 'packages/app/src/deep/src/app/page.tsx': '', 'packages/app/src/deep/o.test.ts': "readFileSync('src/app/page.tsx');\n" }, [PAGE]);
+  ok(o.corridos.length === 0, '(r-l) orden de bases: el directorio del test va antes que la raíz del paquete');
+}
+// (r-n) sufijos en cuerpo(): import directo sin sufijo aunque también lea por ruta.
+{
+  const LISTA = { ...APP, listas: [{ json: 'packages/app/pool.json', tests: ['packages/app/src/pool.test.ts'] }] };
+  const { r } = await rt({ ...BASE_APP, 'packages/app/pool.json': JSON.stringify(['src/app/page.tsx']), 'packages/app/src/pool.test.ts': '',
+    'packages/app/src/ruta.test.ts': "readFileSync(resolve(__dirname, './app/page.tsx'));\n",
+    'packages/app/src/imp.test.ts': "import p from './app/page';\nreadFileSync(resolve(__dirname, './app/page.tsx'));\n" }, [PAGE], [LISTA]);
+  const b = RT.cuerpo('e'.repeat(40), r);
+  ok(b.includes('- `packages/app/src/ruta.test.ts` (ruta)') && b.includes('- `packages/app/src/pool.test.ts` (lista)')
+    && /- `packages\/app\/src\/imp\.test\.ts`\n/.test(b) && RT.MARCA_RE.test(b.split('\n')[0]), '(r-n) `cuerpo()` pinta ` (ruta)` y ` (lista)`, y nada tras los de imports');
+}
+
 // (j)/(k)/(l) costuras del motor: el predicado de claude-code.yml, ejecutado.
 {
   const wf = yaml.load(readFileSync('.github/workflows/claude-code.yml', 'utf8'));
@@ -242,6 +516,20 @@ const CONF = (pkgs) => JSON.stringify(pkgs.map((dir) => ({ dir, runner: 'npx vit
       && /antes del comentario de cierre/i.test(t) && t.includes('600000'), `${p}: related-tests antes de (c) y en cada turno que empuja, con timeout 600000`);
   }
   ok(leer('vendored/CLAUDE.loop.md').replace(/\s+/g, ' ').includes('the single `related-tests` comment is edited in place and does not count toward the cap'), 'CLAUDE.loop.md: frase del cap');
+  // AP-154: `diff-incompleto` bloquea; sin él, `tiempo-agotado` no.
+  ok(leer('vendored/docs-agents/reviewer.md').includes('(`tiempo-agotado diff-incompleto`): ejecuta los tests del diff')
+    && /`tiempo-agotado` del head sin `diff-incompleto` ⇒[^\n]*no bloquea/.test(leer('vendored/docs-agents/reviewer.md')), 'reviewer.md: `diff-incompleto` bloquea y sin él no (AP-154)');
+  // AP-154: un marcador anterior (PR en vuelo) se reconoce por la ausencia de la frase que solo escribe el script nuevo.
+  ok(leer('vendored/scripts/related-tests.mjs').includes("' Los tests del diff se ejecutaron todos.'")
+    && /sin `diff-incompleto` y \*\*sin\*\* la frase «Los tests del diff se ejecutaron todos\.»[^\n]*anterior a AP-154[^\n]*Coteja las listas a mano/.test(leer('vendored/docs-agents/reviewer.md')), 'reviewer.md: marcador `tiempo-agotado` anterior a AP-154 ⇒ cotejo a mano, con la frase literal del script (AP-154)');
+  ok(/`tiempo-agotado diff-incompleto`[^\n]*bloquea/.test(leer('vendored/docs-agents/creator.md')), 'creator.md (b′): `diff-incompleto` bloquea (AP-154)');
+  ok(leer('vendored/docs-agents/protocol.md').includes('declarados=<m>[ tope-superado-por-diff][ diff-incompleto] -->'), 'protocol.md: fila del marcador con los dos sufijos en orden (AP-154)');
+  ok(/`tiempo-agotado` sin el sufijo `diff-incompleto`/.test(leer('vendored/CLAUDE.loop.md').replace(/\s+/g, ' ')), 'CLAUDE.loop.md: gate con `diff-incompleto` (AP-154)');
+  // AP-157: la selección incluye las aristas por ruta y por lista.
+  for (const p of ['vendored/docs-agents/creator.md', 'vendored/docs-agents/reviewer.md', 'vendored/CLAUDE.loop.md']) {
+    const t = leer(p).replace(/\s+/g, ' ');
+    ok(/leen por ruta un fichero del diff/.test(t) && t.includes('`listas`') && t.includes('AP-157'), `${p}: la selección incluye lecturas por ruta y \`listas\` (AP-157)`);
+  }
 }
 
 for (const d of tmps) rmSync(d, { recursive: true, force: true });

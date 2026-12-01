@@ -81,7 +81,12 @@
   ],
   "self-claude-code.yml": [],
   "self-reviewer.yml": [],
-  "signal-closer.yml": [],
+  "signal-closer.yml": [
+    "correctivo",
+    "en-cola",
+    "epica",
+    "serial-activo"
+  ],
   "self-epic-merge.yml": [],
   "self-watchdog.yml": [],
   "self-mensual-queue.yml": [

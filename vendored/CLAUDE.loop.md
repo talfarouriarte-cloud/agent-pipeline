@@ -39,20 +39,28 @@ comandos de typecheck/tests, zonas de rigor, ficheros congelados. -->
   cambiados por los paquetes de `.claude/related-tests.json` y
   selecciona (i) los tests que el diff toca y (ii) los que importan,
   directa o transitivamente, un fichero cambiado del paquete (grafo
-  estático de imports, con alias de `tsconfig` `paths`). El conjunto
+  estático de imports, con alias de `tsconfig` `paths`), más, como
+  directos, los que leen por ruta un fichero del diff (literal de
+  `readFileSync`/`resolve`/`join`/`new URL`) y los declarados en
+  `listas` del paquete cuyo JSON, o un fichero que nombra, cambia
+  (AP-157). El conjunto
   (b) de AP-124 se ejecuta así hasta el **tope de 60 tests por
   paquete** ((i) entero siempre; luego directos y transitivos por
-  ruta), y lo que pase del tope se **declara** en el marcador y lo
-  cubre el CI. El script llama al runner como subproceso, en lotes de
-  25, con plazo de 8 min, y publica un comentario único del PR,
-  editado en cada ejecución: `<!-- related-tests: <sha> <resultado>
-  ejecutados=<n> declarados=<m> -->`. **Ejecútalo antes de (c)
+  ruta, con los que casan la `prioridad` declarada del paquete
+  delante, AP-154), y lo que pase del tope se **declara** en el
+  marcador y lo cubre el CI. El script llama al runner como
+  subproceso, en lotes de 25, con plazo de 8 min en dos pasadas
+  (primero (i) de todos los paquetes; luego el resto, con el tiempo
+  que queda repartido entre paquetes, AP-154), y publica un
+  comentario único del PR, editado en cada ejecución:
+  `<!-- related-tests: <sha> <resultado> ejecutados=<n>
+  declarados=<m> -->`. **Ejecútalo antes de (c)
   `gh pr ready` y en cada turno que empuja commits sobre un PR
   `ready`, después del último push y siempre antes del comentario de
   cierre**, con la herramienta Bash y `timeout: 600000`. Con `rojo`,
   corrige y vuelve a ejecutarlo antes de cerrar. Sin marcador del head
-  en `verde` (o en `tiempo-agotado` con los tests del diff entre los
-  ejecutados, o en `sin-config`), el Reviewer no da LGTM. Sin `.claude/related-tests.json`
+  en `verde` (o en `tiempo-agotado` sin el sufijo `diff-incompleto`,
+  o en `sin-config`), el Reviewer no da LGTM. Sin `.claude/related-tests.json`
   da `sin-config` y no ejecuta nada: entonces derivas tú el conjunto
   como antes (hermanos de cada fichero cambiado, `grep -rl` de cada
   símbolo exportado cambiado, la lista del issue) y la invocación
