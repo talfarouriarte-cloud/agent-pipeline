@@ -28,11 +28,29 @@ jobs:
             const [owner, repo] = m[1].split('/');
             const origin = Number(m[2]);
             const central = context.payload.issue;
+            // AP-155 (central#445): leer el origen ANTES de cerrarlo. Un PR, un ítem
+            // de cadena o un origen ya cerrado solo reciben el comentario: cerrar un PR
+            // de cadena con `lgtm` mataba el trabajo (asesoramiento#3758). Gana la
+            // primera condición que se cumpla.
+            let o;
+            try {
+              o = (await github.rest.issues.get({ owner, repo, issue_number: origin })).data;
+            } catch (e) {
+              core.warning(`no pude leer el origen ${m[1]}#${origin}: ${e.message} — no comento ni cierro.`);
+              return;
+            }
+            const CADENA = ['epica', 'correctivo', 'serial-activo', 'en-cola'];
+            const labels = (o.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+            const noCierro = o.pull_request ? 'el origen es un PR'
+              : labels.some(l => CADENA.includes(l)) ? 'el origen es un ítem de cadena'
+              : o.state === 'closed' ? 'el origen ya estaba cerrado'
+              : null;
             try {
               await github.rest.issues.createComment({ owner, repo, issue_number: origin,
-                body: `**Resolución (mecánica, signal-closer):** esta señal se procesó en el central como ${context.repo.owner}/${context.repo.repo}#${central.number} («${central.title}»), ya cerrado como completado — el fix está mergeado en \`main\` y el graft lo sirve a este repo en su siguiente run. Detalle y PRs: ${central.html_url}. Cierro.` });
+                body: `**Resolución (mecánica, signal-closer):** esta señal se procesó en el central como ${context.repo.owner}/${context.repo.repo}#${central.number} («${central.title}»), ya cerrado como completado — el fix está mergeado en \`main\` y el graft lo sirve a este repo en su siguiente run. Detalle y PRs: ${central.html_url}. ${noCierro ? `No cierro: ${noCierro}.` : 'Cierro.'}` });
+              if (noCierro) { core.notice(`origen ${m[1]}#${origin} comentado sin cerrar: ${noCierro}.`); return; }
               await github.rest.issues.update({ owner, repo, issue_number: origin, state: 'closed', state_reason: 'completed' });
               core.notice(`origen ${m[1]}#${origin} cerrado.`);
             } catch (e) {
-              core.setFailed(`no pude cerrar el origen ${m[1]}#${origin}: ${e.message} (¿secret REVIEWER_GITHUB_TOKEN sin configurar en el central?)`);
+              core.setFailed(`no pude comentar o cerrar el origen ${m[1]}#${origin}: ${e.message} (¿secret REVIEWER_GITHUB_TOKEN sin configurar en el central?)`);
             }
