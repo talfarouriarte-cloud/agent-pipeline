@@ -4285,3 +4285,28 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 - Banco verde.
 
 **Fecha.** 2026-12-01.
+
+## AP-155 — `signal-closer` lee el origen antes de cerrarlo: un PR, un ítem de cadena o un origen ya cerrado solo reciben el comentario (2026-12-01)
+
+**Contexto.** central#445, ruling de la revisión mensual del 2026-12-01, posición 33, con LGTM de la crítica en la ronda 2. El job `close-origin` de `.github/workflows/signal-closer.yml` comentaba y cerraba el ítem de la línea `Origen:` sin leer qué era. El 2026-11-10 el `Origen:` de agent-pipeline#443 apuntaba a asesoramiento#3758, el PR de la épica ADR-304·R·6, con `lgtm` y CI en verde: al cerrarse #443, `signal-closer` lo cerró sin merge. La cadena quedó parada sin label que lo avisara, y el Architect lo reabrió a mano.
+
+**Decisión.**
+1. Antes de comentar, `issues.get` del origen. **Solo comenta, sin cerrar**, si es un pull request (`pull_request` presente), si lleva `epica`, `correctivo`, `serial-activo` o `en-cola`, o si ya está cerrado. En el resto de casos (auditorías, `process-proposal` enrutadas, `diagnostico`) comenta y cierra como antes.
+2. El comentario de no cierre termina en «No cierro: <el origen es un PR | el origen es un ítem de cadena | el origen ya estaba cerrado>.». Si se cumplen varias condiciones, gana la primera del punto 1 (PR > cadena > cerrado).
+3. Si falla la lectura del origen: no comenta ni cierra, y emite `core.warning` con el motivo. El `setFailed` se mantiene solo para el fallo del comentario o del cierre.
+4. **Banco** `scripts/check-signal-closer.mjs`, colgado del piggyback de `check-embedded-js.mjs`. Ejecuta el script embebido real con el cargador compartido y cubre los casos (a)–(g) del ruling: (b) uno por label y con aserción del texto, como pedía el no bloqueante de la crítica ronda 2. Añade dos bordes: un issue `epica` ya cerrado da «ítem de cadena», y un fallo del cierre da `setFailed`. Contra el workflow anterior, el banco da 19 aserciones en rojo.
+
+**Decisiones del Creator declaradas.**
+- *Labels como objeto o como cadena.* Se leen las dos formas que devuelve la API (`{ name }` o string).
+- *El `notice` del no cierre* nombra el motivo. Es solo rastro en el log y no cambia el contrato.
+
+**Qué NO.** No cambia el disparo del job (`issues: closed`, `state_reason == 'completed'`) ni la regex de `Origen:`. No toca los consumidores.
+
+**Términos de AP-099.** (a) Una intervención humana menos y ninguna cadena parada sin label que avise. Coste en (b): ninguno (no hay sesión, solo una llamada `issues.get` más).
+
+**Criterio falsable (30 días).**
+- 0 PRs cerrados sin merge por `signal-closer` en asesoramiento y wmcb.
+- Las señales que no son PR ni ítem de cadena se siguen cerrando.
+- Banco verde.
+
+**Fecha.** 2026-12-01.
