@@ -267,7 +267,7 @@ irrecuperables, re-redactados por el Architect desde la decisión).
 cerrar un issue de auditoría o `process-proposal` como «hueco»/«sin
 informe»/«no consumido», lectura mecánica FRESCA del panel en ese instante
 (`gh api repos/<repo>/issues/<n>/comments --paginate` + grep, en UN
-mismo comentario sin marcador `audit-parcial`, de los tres encabezados
+mismo comentario sin marcador `audit-parcial` ni `informe-no-publicado`, de los tres encabezados
 `## Métricas de proceso`, `## Ledger de valor por proceso` y
 `## Matriz de calidad` anclados a inicio de línea (definición de AP-161)
 para el informe del Auditor y de
