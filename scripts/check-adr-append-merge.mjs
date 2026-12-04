@@ -28,6 +28,10 @@
 //   (AP146-*): central#427 — E1′, `lgtm` sin `ci-verde`: `final` con tres valores
 //   en el scan, marcador de dos líneas elegido en vivo (el `node -e` se ejecuta) y,
 //   tras el push, `ci-rerun` por PAT sin `DELETE` ni `PUT /merge`.
+//   (AP164-*): central#496 — `--fetch` (base y head vivos antes de mezclar),
+//   `sin-conflicto` y `fetch-fallido`; en «Materializar», el primer
+//   `sin-conflicto` de un head sin ping (`watchdog-append-sin-conflicto`) y el
+//   `detalle` saneado en línea propia del ping de rebase.
 //
 // Cuelga del piggyback de `check-embedded-js.mjs`.
 import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, existsSync, symlinkSync } from 'fs';
@@ -75,8 +79,8 @@ function escenario({ ancestro, pr, base }) {
   git(root, 'clone', '-q', origin, repo);
   return { repo, prSha, baseSha };
 }
-const correrMod = repo => {
-  const r = spawnSync(process.execPath, [MOD, '--repo', repo, '--base', 'main', '--head', HEAD_REF], { encoding: 'utf8' });
+const correrMod = (repo, ...extra) => {
+  const r = spawnSync(process.execPath, [MOD, '--repo', repo, '--base', 'main', '--head', HEAD_REF, ...extra], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`exit ${r.status}: ${r.stderr}`);
   return JSON.parse(r.stdout);
 };
@@ -207,6 +211,73 @@ await caso('(AP142-d2) MOTIVOS ya no tiene varios-conflictos y conserva sin-conf
   return (!MOTIVOS.includes('varios-conflictos') && MOTIVOS.includes('sin-config')) || j(MOTIVOS);
 });
 
+// ── AP-164 (central#496): refs vivas, `sin-conflicto`, `fetch-fallido` ──────
+// El clon «del runner» se hace ANTES de que la base (o el head) avance en el
+// remoto: su `origin/<rama>` queda atrasado, como el `origin/<base>` que fija el
+// checkout al `github.sha` del evento.
+function escenarioAtrasado({ ancestro, pr, base = null, pr2 = null, mergesPrevios = [] }) {
+  const root = mkdtempSync(join(tmpdir(), 'adr-append-vivo-'));
+  const origin = join(root, 'origin.git'), work = join(root, 'work'), repo = join(root, 'repo');
+  mkdirSync(origin); git(origin, 'init', '-q', '--bare', '-b', 'main');
+  mkdirSync(work); git(work, 'init', '-q', '-b', 'main'); git(work, 'remote', 'add', 'origin', origin);
+  escribir(work, ancestro); git(work, 'add', '-A'); git(work, 'commit', '-qm', 'ancestro');
+  git(work, 'checkout', '-qb', HEAD_REF); escribir(work, pr); git(work, 'add', '-A'); git(work, 'commit', '-qm', 'pr');
+  // La rama del PR integra la base `mergesPrevios.length` veces (merges de dos padres).
+  mergesPrevios.forEach((files, k) => {
+    git(work, 'checkout', '-q', 'main'); escribir(work, files); git(work, 'add', '-A'); git(work, 'commit', '-qm', `base ${k}`);
+    git(work, 'checkout', '-q', HEAD_REF); git(work, 'merge', '-q', '--no-ff', '--no-edit', 'main');
+  });
+  git(work, 'push', '-q', 'origin', 'main', HEAD_REF);
+  git(root, 'clone', '-q', origin, repo);
+  if (base) { git(work, 'checkout', '-q', 'main'); escribir(work, base); git(work, 'add', '-A'); git(work, 'commit', '-qm', 'base viva'); git(work, 'push', '-q', 'origin', 'main'); }
+  if (pr2) { git(work, 'checkout', '-q', HEAD_REF); escribir(work, pr2); git(work, 'add', '-A'); git(work, 'commit', '-qm', 'pr viva'); git(work, 'push', '-q', 'origin', HEAD_REF); }
+  return { repo, root, prVivo: git(work, 'rev-parse', HEAD_REF), baseViva: git(work, 'rev-parse', 'main') };
+}
+await caso('(AP164-a) origin/<base> atrasado, conflicto solo de CHANGELOG con la base viva: sin --fetch ⇒ sin-conflicto; con --fetch ⇒ ok, insercion', async () => {
+  const { repo, prVivo, baseViva } = escenarioAtrasado({ ancestro: { ...CFG_DIR, [CL]: CL_ANC }, pr: { [CL]: CL_PR }, base: { [CL]: CL_BASE } });
+  const sin = correrMod(repo);
+  const limpio1 = limpio(repo);
+  const con = correrMod(repo, '--fetch');
+  const padres = con.ok ? git(repo, 'rev-list', '--parents', '-n', '1', con.sha).split(' ').slice(1) : [];
+  return (sin.ok === false && sin.na === 'sin-conflicto' && limpio1
+    && con.ok === true && j(con.rutas) === j([CL]) && con.resueltas[0].modo === 'insercion' && readFileSync(join(repo, CL), 'utf8') === CL_ESP
+    && padres[0] === prVivo && padres[1] === baseViva && limpio(repo)) || j({ sin, con, padres, prVivo, baseViva });
+});
+await caso('(AP164-b) origin/<head> atrasado: con --fetch la mezcla parte del head vivo', async () => {
+  const { repo, prVivo, baseViva } = escenarioAtrasado({ ancestro: { ...CFG_DIR, [CL]: CL_ANC, 'src/b.txt': 'b\n' }, pr: { [CL]: CL_PR }, base: { [CL]: CL_BASE }, pr2: { 'src/b.txt': 'b vivo\n' } });
+  const r = correrMod(repo, '--fetch');
+  const padres = r.ok ? git(repo, 'rev-list', '--parents', '-n', '1', r.sha).split(' ').slice(1) : [];
+  return (r.ok === true && padres[0] === prVivo && padres[1] === baseViva && readFileSync(join(repo, 'src/b.txt'), 'utf8') === 'b vivo\n') || j({ r, padres, prVivo });
+});
+await caso('(AP164-c) remoto inaccesible con --fetch ⇒ fetch-fallido con detalle, árbol y HEAD intactos', async () => {
+  const { repo } = escenarioAtrasado({ ancestro: { ...CFG_DIR, [CL]: CL_ANC }, pr: { [CL]: CL_PR }, base: { [CL]: CL_BASE } });
+  const antes = git(repo, 'rev-parse', 'HEAD'), refAntes = git(repo, 'rev-parse', 'origin/main');
+  git(repo, 'remote', 'set-url', 'origin', join(tmpdir(), 'no-existe-adr-append.git'));
+  const r = correrMod(repo, '--fetch');
+  return (r.ok === false && r.na === 'fetch-fallido' && typeof r.detalle === 'string' && r.detalle.length > 0
+    && git(repo, 'rev-parse', 'HEAD') === antes && git(repo, 'rev-parse', 'origin/main') === refAntes && limpio(repo)) || j(r);
+});
+await caso("(AP164-d) mezcla limpia ⇒ na sin-conflicto (antes merge-error), árbol limpio, sin commit", async () => {
+  const { repo, prSha } = escenario({ ancestro: { ...CFG_DIR, 'src/a.txt': 'uno\n' }, pr: { 'src/pr.txt': 'pr\n' }, base: { 'src/a.txt': 'dos\n' } });
+  const r = correrMod(repo);
+  return (r.ok === false && r.na === 'sin-conflicto' && limpio(repo) && git(repo, 'rev-parse', 'HEAD') === prSha) || j(r);
+});
+await caso('(AP164-e) rama con dos merges previos de la base y un tercero en conflicto solo de CHANGELOG ⇒ ok, insercion', async () => {
+  const { repo, prVivo, baseViva } = escenarioAtrasado({ ancestro: { ...CFG_DIR, [CL]: CL_ANC }, pr: { [CL]: CL_PR },
+    mergesPrevios: [{ 'src/x1.txt': '1\n' }, { 'src/x2.txt': '2\n' }], base: { [CL]: CL_BASE } });
+  const mergesRama = git(repo, 'rev-list', '--merges', '--count', `origin/${HEAD_REF}`);
+  const r = correrMod(repo, '--fetch');
+  const padres = r.ok ? git(repo, 'rev-list', '--parents', '-n', '1', r.sha).split(' ').slice(1) : [];
+  return (mergesRama === '2' && r.ok === true && r.resueltas[0].modo === 'insercion' && readFileSync(join(repo, CL), 'utf8') === CL_ESP
+    && padres[0] === prVivo && padres[1] === baseViva) || j({ r, mergesRama });
+});
+await caso('(AP164-f) MOTIVOS contiene sin-conflicto y fetch-fallido, y todo `na` que emite el módulo está en la lista', async () => {
+  const { MOTIVOS } = await import(MOD);
+  const emitidos = [...new Set([...readFileSync(MOD, 'utf8').matchAll(/na: '([a-z-]+)'/g)].map(m => m[1]))];
+  const fuera = emitidos.filter(n => !MOTIVOS.includes(n));
+  return (MOTIVOS.includes('sin-conflicto') && MOTIVOS.includes('fetch-fallido') && emitidos.includes('sin-conflicto') && emitidos.includes('fetch-fallido') && fuera.length === 0) || j({ MOTIVOS, emitidos, fuera });
+});
+
 // ── AP-142 punto 3 (v): esContendiente (AP-100 §1) y libreDeContendiente ─────
 const PR_V = { number: 5, title: 'feat: algo', head: { ref: HEAD_REF } };
 const TIT = new Set(['feat: algo', 'Issue 1']);
@@ -305,6 +376,7 @@ async function iii({ cands, resultados, live, comments, fallaMerge, heads, event
   return d.log;
 }
 const C = { number: 5, head_ref: HEAD_REF, head_sha: 'x', rebases: 0 };
+const REVIEWER_LOGIN_BANCO = 'talfarouriarte-cloud';
 const OK = { 5: { ok: true, sha: SHA, rutas: [ADR], resueltas: [{ ruta: ADR, modo: 'append' }] } };
 const has = (l, m, p) => l.calls.some(c => c.method === m && c.path === p);
 const post = l => l.calls.filter(c => c.method === 'POST' && c.path === '/issues/5/comments').map(c => c.body.body);
@@ -333,7 +405,7 @@ await caso('(f5) labels del scan ≠ vivas: lgtm ya retirada en vivo ⇒ no se D
   const l = await iii({ cands: [{ ...C, labels: ['lgtm'] }], resultados: OK, live: { labels: [] } });
   return (!has(l, 'DELETE', '/issues/5/labels/lgtm') && addNR(l)) || j(l);
 });
-for (const na of ['sin-config', 'workflows-en-base', 'fuera-del-registro', 'no-append', 'merge-error', 'modulo-ausente', 'checkout-fallido', 'push-rechazado']) {
+for (const na of ['sin-config', 'workflows-en-base', 'fuera-del-registro', 'no-append', 'merge-error', 'fetch-fallido', 'modulo-ausente', 'checkout-fallido', 'push-rechazado']) {
   await caso(`(f6) na ${na} ⇒ ping LLM con REBASE_MARK, ping-creator, línea -na y cap rebases+1`, async () => {
     const l = await iii({ cands: [{ ...C, rebases: 1 }], resultados: { 5: { ok: false, na } }, live: { labels: ['lgtm'] } });
     const b = post(l);
@@ -368,6 +440,52 @@ await caso('(f11) candidato `materializar` (red del scan) sin resultados ⇒ mar
     && b[0].includes('Materialización tardía') && has(l, 'DELETE', '/issues/5/labels/lgtm') && addNR(l)) || j(l);
 });
 
+// ── AP-164: «Materializar» con `sin-conflicto` y con `detalle` ──────────────
+{
+  const HV = 'd'.repeat(40), HOTRO = 'e'.repeat(40);
+  const CV = { ...C, head_sha: HV, rebases: 1 };
+  const SC = { 5: { ok: false, na: 'sin-conflicto', detalle: 'merge sin conflictos (el PR no está en conflicto con la base)' } };
+  const scMark = h => `<!-- watchdog-append-sin-conflicto: ${h} -->`;
+  const esperaSinPing = l => {
+    const b = post(l);
+    return b.length === 1 && l.calls.length === 1 && new RegExp(`^${scMark(HV)}$`, 'm').test(b[0]) && !b[0].includes('<!-- watchdog-rebase -->')
+      && !b[0].includes('@claude') && !b[0].includes('ping-creator') && !l.notices.some(n => n.includes('/2')) && pat(l);
+  };
+  await caso('(AP164-g) sin-conflicto sin marcador del head ⇒ un comentario con el marcador, 0 pings, cap sin tocar', async () => {
+    const l = await iii({ cands: [CV], resultados: SC, live: { labels: ['lgtm'] }, comments: [] });
+    return esperaSinPing(l) || j(l);
+  });
+  await caso('(AP164-h) sin-conflicto con marcador del mismo head ⇒ ping de rebase (-na: sin-conflicto, cap+1)', async () => {
+    const l = await iii({ cands: [CV], resultados: SC, live: { labels: ['lgtm'] }, comments: [{ body: `x\n\n${scMark(HV)}`, user: { login: REVIEWER_LOGIN_BANCO } }] });
+    const b = post(l);
+    return (b.length === 1 && /^<!-- watchdog-rebase -->\n@claude rebasa/.test(b[0]) && /^<!-- watchdog-rebase-append-na: sin-conflicto -->$/m.test(b[0])
+      && l.notices.some(n => n.includes('2/2'))) || j(l);
+  });
+  await caso('(AP164-i) marcador de OTRO head (o solo citado entre backticks) ⇒ como (g)', async () => {
+    const a = await iii({ cands: [CV], resultados: SC, live: {}, comments: [{ body: `x\n\n${scMark(HOTRO)}`, user: { login: REVIEWER_LOGIN_BANCO } }] });
+    const b = await iii({ cands: [CV], resultados: SC, live: {}, comments: [{ body: `ver \`${scMark(HV)}\``, user: { login: REVIEWER_LOGIN_BANCO } }] });
+    return (esperaSinPing(a) && esperaSinPing(b)) || j({ a, b });
+  });
+  await caso('(AP164-j) merge-error con detalle con arroba y `<!--` ⇒ línea `Detalle del merge mecánico:` saneada; marcador -na intacto; notice con « — »; sin detalle ⇒ sin línea', async () => {
+    const det = 'git merge: fallo @alguien <!-- inyectado --> en packages/app (ver ruta_x.md, 2/3) ' + 'z'.repeat(300);
+    const l = await iii({ cands: [CV], resultados: { 5: { ok: false, na: 'merge-error', detalle: det } }, live: {} });
+    const b = post(l)[0] || '';
+    const linea = (b.match(/^Detalle del merge mecánico: (.*)$/m) || [])[1];
+    const okCon = linea != null && !linea.includes('@') && !linea.includes('<') && !linea.includes('>') && !linea.includes('!')
+      && linea.startsWith('git merge: fallo alguien -- inyectado -- en packages/app (ver ruta_x.md, 2/3)') && linea.length <= 160
+      && /^<!-- watchdog-rebase-append-na: merge-error -->$/m.test(b) && (b.match(/@/g) || []).length === 1
+      && l.notices.some(n => n.includes('merge-error — git merge: fallo alguien') && !n.includes('@alguien'));
+    const l2 = await iii({ cands: [CV], resultados: { 5: { ok: false, na: 'merge-error' } }, live: {} });
+    const b2 = post(l2)[0] || '';
+    const okSin = !b2.includes('Detalle del merge mecánico') && /^<!-- watchdog-rebase-append-na: merge-error -->$/m.test(b2) && !l2.notices.some(n => n.includes(' — '));
+    return (okCon && okSin) || j({ b, linea, notices: l.notices, b2 });
+  });
+  await caso('(AP164-k) el step «Merge append-only del registro» invoca el módulo con --fetch', async () => {
+    const mg = steps.find(s => s.id === 'adr_append').run;
+    return /OUT=\$\(node "\$MOD" --repo \.repo --base "\$IN_DEFAULT_BRANCH" --head "\$REF" --fetch\)/.test(mg) || 'sin --fetch en la invocación del módulo';
+  });
+}
+
 // ── AP-142: «Materializar» con `soloMecanico` y con merge al final (E1) ───────
 const SHA40 = SHA.padEnd(40, '0');
 const H0 = '1'.repeat(40);
@@ -379,7 +497,7 @@ const VD_LGTM = { id: 800, body: 'LGTM\n\nbien', user: { login: 'talfarouriarte-
 const E1C = [VD_LGTM, MEC_MARK];
 const OK40 = { 5: { ok: true, sha: SHA40, rutas: [ADR, CL], resueltas: [{ ruta: ADR, modo: 'append' }, { ruta: CL, modo: 'insercion' }] } };
 const unl = (label, login, s) => ({ event: 'unlabeled', label: { name: label }, actor: { login }, created_at: tS(s) });
-for (const na of ['no-append', 'fuera-del-registro', 'push-rechazado', 'sin-resultado']) {
+for (const na of ['no-append', 'fuera-del-registro', 'push-rechazado', 'sin-resultado', 'sin-conflicto']) {
   await caso(`(AP142-m1) soloMecanico + na ${na} ⇒ sin ping LLM ni ninguna escritura`, async () => {
     const l = await iii({ cands: [{ ...C, soloMecanico: true }], resultados: na === 'sin-resultado' ? null : { 5: { ok: false, na } }, live: { labels: ['lgtm'] } });
     return (l.calls.length === 0 && l.notices.some(n => n.includes('sin ping LLM'))) || j(l);

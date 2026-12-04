@@ -4556,3 +4556,35 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 **Criterio falsable (30 días, asesoramiento).** 0 PRs con un veredicto del Reviewer posterior al aviso de rectificación y el diag «ya marcada sin veredicto del Reviewer POSTERIOR»; 0 PRs con ese diag que pasen más de dos ticks del Watchdog sin `needs-review`, `stalled` ni merge; banco verde.
 
 **Fecha.** 2026-12-04.
+
+## AP-164 — El merge mecánico de registro mezcla contra la base y el head vivos; `sin-conflicto` espera un tick antes del ping y el ping lleva el detalle; enmienda AP-130 y AP-142 (2026-12-04)
+
+**Contexto.** central#496, P0 declarada por el propietario. Ruling de la revisión mensual del 2026-12-04, fuera de ciclo, posición 43 (crítica: LGTM en la ronda 2). En asesoramiento#4595 el merge mecánico devolvió dos veces `watchdog-rebase-append-na: merge-error` sobre un conflicto que era solo `packages/app/CHANGELOG.md`; el PR perdió tres veces la carrera con `develop`, acabó en `pr-dirty-persistent` y lo resolvió el Architect a mano. Causa (logs de los runs 47408022332 y 47402560582, leídos por el Architect): el checkout de `.repo` trae las ramas y a continuación fija `origin/<base>` al `github.sha` del evento, el `develop` de cuando se creó el run. Entre la creación del run y el step pasan la cola y el `sleep 330` del settle; `develop` avanza, el scan (API en vivo) ve el PR `dirty` contra la base nueva, y el módulo mezcla la vieja, ya integrada: `merge sin conflictos`, que salía como `merge-error` y se traducía en ping de rebase al Creator. El módulo y la topología de la rama estaban bien.
+
+**Decisión.**
+1. **Refs vivas** (`vendored/scripts/adr-append-merge.mjs`). Opción `--fetch` del CLI (`fetch: true` en `mergeAppendOnly`): antes del `checkout -B`, `git fetch --no-tags origin +refs/heads/<base>:refs/remotes/origin/<base> +refs/heads/<head>:refs/remotes/origin/<head>`. Si falla ⇒ `{ ok: false, na: 'fetch-fallido', detalle }` sin tocar el árbol. Sin la opción, el comportamiento anterior.
+2. **El step `adr_append` de `watchdog.yml` invoca el módulo con `--fetch`.** El gate de E1 sigue exigiendo que la primera madre de `M` sea el `H0` del scan: un head que se movió entre el scan y el fetch sale sin marcador, como antes.
+3. **Motivo propio**: una mezcla sin conflictos devuelve `na: 'sin-conflicto'` (antes `merge-error`). `MOTIVOS` gana `sin-conflicto` y `fetch-fallido`.
+4. **`sin-conflicto` no gasta una sesión del Creator a la primera** («Materializar rebase append-only»): sin un `<!-- watchdog-append-sin-conflicto: <head40> -->` de este head en el PR, lo publica por PAT («la mezcla local con la base viva no da conflicto; espero al siguiente tick»), sin ping de rebase y sin contar para el cap; con él, ping de rebase como antes. `fetch-fallido` y el resto ⇒ ping como antes.
+5. **El ping de rebase lleva el detalle**, en línea propia y visible (`Detalle del merge mecánico: <detalle>`), antes de la línea `<!-- watchdog-rebase-append-na: <motivo> -->`, que conserva su forma exacta. El `core.notice` lo añade tras el motivo con ` — `. En los dos sitios, saneado (solo letras, cifras, espacios y `. , : / ( ) - _`) y recortado a 160 caracteres. Sin `detalle`, ni línea ni sufijo.
+6. **Banco** `scripts/check-adr-append-merge.mjs`, casos `(AP164-a)`–`(AP164-k)`: los del módulo sobre repos temporales con remoto bare y `origin/<rama>` atrasado; los del step sobre «Materializar» real contra el doble de la API; (f6) gana `fetch-fallido` y (AP142-m1) gana `sin-conflicto`.
+
+**Enmiendas.** A AP-130 y AP-142, en dos cláusulas:
+- (i) **Refs del merge mecánico**: la mezcla es contra la base y el head vivos (fetch en el propio módulo), no contra las refs del checkout.
+- (ii) **Invariante de fail-open de AP-130 § 2** («todo candidato recibe en el mismo tick o un `watchdog-rebase-append` o un ping LLM»): segunda excepción, junto a la de AP-142 (`soloMecanico`). El primer `sin-conflicto` de un head recibe el comentario `watchdog-append-sin-conflicto` en lugar del ping; el segundo sobre el mismo head vuelve al ping. El candidato nunca pasa un tick sin una de las tres salidas.
+
+**Decisiones del Creator declaradas.**
+- *`soloMecanico` primero*: con el Gate 0 cerrado, `sin-conflicto` sigue el salto de AP-142 (ni comentario ni ping), antes de la rama nueva: el «como hoy» del ruling conserva el salto (no bloqueante de la crítica). (AP142-m1) lo cubre.
+- *«Letras» en Unicode* (`\p{L}`, `\p{N}`): el `detalle` de la rama sin conflicto lleva una «á»; arrobas y marcas HTML se quitan igual.
+- *Autor del marcador `watchdog-append-sin-conflicto`*: se reconoce de cualquier autor, en línea propia (una cita entre backticks no cuenta). Lo peor de un marcador ajeno es adelantar un ping que, sin él, saldría al tick siguiente.
+- *`<head40>`*: el head del scan (`head_sha` del candidato), el mismo `H0` que evalúa E1.
+
+**Qué NO.** No cambia el `ref` de ningún `actions/checkout` ni el settle del Watchdog. No cambia el cap de rebases ni `pr-dirty-persistent`. No toca E1/E1′ (AP-142, AP-144, AP-146) más allá de que mezclan contra refs vivas. Labels nuevas: cero. Superficie `workflow_call` sin cambios.
+
+**Riesgos declarados.** (a) Si la base viva sigue moviéndose entre el fetch y el push, el push fast-forward se rechaza (`push-rechazado`) como antes. (b) Un PR que GitHub da por `dirty` pero que la mezcla local resuelve sin conflicto dos ticks seguidos sobre el mismo head recibe el ping de rebase: es el comportamiento anterior, con un tick de retraso.
+
+**Términos de AP-099.** (b) cada cruce de CHANGELOG que el merge mecánico no resuelve cuesta una sesión del Creator, una ronda del Reviewer y el CI entero (~25 min); (a) al tercer cruce el PR acaba en `stalled` y lo resuelve un Architect a mano.
+
+**Criterio falsable (30 días, asesoramiento).** 0 resultados `merge-error` o `sin-conflicto` sobre un PR que GitHub da por `dirty` contra la base viva y cuyo conflicto es solo de ficheros de registro; 0 `pr-dirty-persistent` en PRs cuyo único conflicto era un CHANGELOG; pings de rebase al Creator por conflicto solo de registro: 0; banco verde.
+
+**Fecha.** 2026-12-04.

@@ -31,7 +31,15 @@
 //   - todo lo demás (edición en medio, add/add, workflows en la base, error) ⇒
 //     `git merge --abort`, árbol limpio y `{ ok: false, na: <motivo> }`.
 //
-// CLI: `node adr-append-merge.mjs --repo <dir> --base <rama> --head <rama>`.
+// Refs vivas (central#496, AP-164): con `--fetch` (`fetch: true`), antes del
+// checkout trae `origin/<base>` y `origin/<head>` del remoto. El checkout del
+// Watchdog fija `origin/<base>` al `github.sha` del evento y entre la creación
+// del run y el step pasan la cola y el settle: sin el fetch la mezcla iba contra
+// una base vieja, ya integrada, y salía «sin conflicto» sobre un PR `dirty`. Si
+// el fetch falla ⇒ `fetch-fallido`, sin tocar el árbol. Una mezcla limpia ⇒
+// `sin-conflicto` (antes `merge-error`).
+//
+// CLI: `node adr-append-merge.mjs --repo <dir> --base <rama> --head <rama> [--fetch]`.
 // Salida JSON en stdout, SIEMPRE `{ ok: true, sha, rutas, resueltas }` o
 // `{ ok: false, na, detalle? }`, exit 0 en ambos casos (el llamador decide).
 // `resueltas`: `[{ ruta, modo: 'append' | 'insercion' }]`, en el orden de `rutas`.
@@ -48,7 +56,7 @@ const MM = createRequire(import.meta.url)('./merge-mecanico.cjs');
 export const esContendiente = MM.esContendiente;
 export const libreDeContendiente = MM.libreDeContendiente;
 
-export const MOTIVOS = Object.freeze(['sin-config', 'workflows-en-base', 'fuera-del-registro', 'no-append', 'merge-error']);
+export const MOTIVOS = Object.freeze(['sin-config', 'workflows-en-base', 'fuera-del-registro', 'no-append', 'merge-error', 'sin-conflicto', 'fetch-fallido']);
 export const CONFIG = 'adr-lint.config.json';
 export const CHANGELOG_RE = /(^|\/)CHANGELOG\.md$/;
 export const AP = 'AP-142';
@@ -100,7 +108,7 @@ export function resolverInsercionComun({ ancestro, ours, theirs }) {
 
 const ID = ['-c', 'user.name=agent-pipeline watchdog', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com'];
 
-export function mergeAppendOnly({ repoDir, base, headRef, ap = AP }) {
+export function mergeAppendOnly({ repoDir, base, headRef, ap = AP, fetch = false }) {
   const git = (...a) => spawnSync('git', [...ID, ...a], { cwd: repoDir, encoding: 'latin1', maxBuffer: 64 * 1024 * 1024 });
   const out = (...a) => { const r = git(...a); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${(r.stderr || '').trim()}`); return r.stdout; };
   let enMerge = false;
@@ -108,6 +116,10 @@ export function mergeAppendOnly({ repoDir, base, headRef, ap = AP }) {
     if (enMerge) git('merge', '--abort');
     git('reset', '--hard', '-q');
   };
+  if (fetch) {
+    const f = git('fetch', '-q', '--no-tags', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`, `+refs/heads/${headRef}:refs/remotes/origin/${headRef}`);
+    if (f.status !== 0) return { ok: false, na: 'fetch-fallido', detalle: (f.stderr || `exit ${f.status}`).trim().slice(0, 300) };
+  }
   try {
     // La config se lee del árbol del PR, tras el checkout. Sin config el registro
     // es vacío: `sin-config` sale después de ver los conflictos (AP-142).
@@ -121,7 +133,7 @@ export function mergeAppendOnly({ repoDir, base, headRef, ap = AP }) {
     const m = git('merge', '--no-ff', '--no-commit', `origin/${base}`);
     if (m.status !== 0 && m.status !== 1) { limpiar(); return { ok: false, na: 'merge-error', detalle: (m.stderr || '').trim().slice(0, 300) }; }
     const conflictos = out('diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
-    if (conflictos.length === 0) { limpiar(); return { ok: false, na: 'merge-error', detalle: 'merge sin conflictos (el PR no está en conflicto con la base)' }; }
+    if (conflictos.length === 0) { limpiar(); return { ok: false, na: 'sin-conflicto', detalle: 'merge sin conflictos (el PR no está en conflicto con la base)' }; }
     const etapa = (n, ruta) => { const r = git('show', `:${n}:${ruta}`); return r.status === 0 ? r.stdout : null; };
     const resueltas = [], contenidos = [];
     for (const ruta of conflictos) {
@@ -150,8 +162,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     const repoDir = arg('repo'), base = arg('base'), headRef = arg('head');
     r = repoDir && base && headRef
-      ? mergeAppendOnly({ repoDir, base, headRef })
-      : { ok: false, na: 'merge-error', detalle: 'uso: --repo <dir> --base <rama> --head <rama>' };
+      ? mergeAppendOnly({ repoDir, base, headRef, fetch: process.argv.includes('--fetch') })
+      : { ok: false, na: 'merge-error', detalle: 'uso: --repo <dir> --base <rama> --head <rama> [--fetch]' };
   } catch (e) { r = { ok: false, na: 'merge-error', detalle: String(e.message || e).slice(0, 300) }; }
   process.stdout.write(JSON.stringify(r) + '\n');
 }
