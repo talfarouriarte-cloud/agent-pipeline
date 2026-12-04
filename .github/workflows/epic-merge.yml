@@ -1518,9 +1518,14 @@ jobs:
                       await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['stalled'] });
                       await setStatus(prNumber, 'estado:esperando-architect');
                       await diag(prNumber, `rectificación ${cl} sin veredicto tras la re-convocatoria del head ${headSha.slice(0, 7)}: stalled + estado:esperando-architect (AP-163). No mergeo.`);
+                    } else if (accion === 'escalada') {
+                      // AP-163 §2: escalada ya publicada para este head ⇒ solo
+                      // diag. Sin `estado:esperando-reviewer`: no hay convocatoria
+                      // viva (el Architect ya retiró `estado:esperando-architect`).
+                      await diag(prNumber, `rectificación ${cl} ya marcada sin veredicto del Reviewer POSTERIOR al marcador; ya escalado para el head ${headSha.slice(0, 7)} (AP-163). No mergeo.`);
                     } else {
                       await setStatus(prNumber, 'estado:esperando-reviewer');
-                      await diag(prNumber, `rectificación ${cl} ya marcada sin veredicto del Reviewer POSTERIOR al marcador; ${accion === 'escalada' ? 'ya escalado para este head' : 'convocatoria viva (`needs-review`)'}. No mergeo.`);
+                      await diag(prNumber, `rectificación ${cl} ya marcada sin veredicto del Reviewer POSTERIOR al marcador; convocatoria viva (\`needs-review\`). No mergeo.`);
                     }
                     return;
                   }
