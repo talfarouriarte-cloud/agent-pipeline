@@ -9,7 +9,9 @@
 // no cita); (2) el gate de merge REAL de epic-merge sobre un PR `lgtm` +
 // `ci-verde`: con una rectificación del ADR citado sin marcador NO mergea,
 // retira `lgtm` y re-convoca; con el marcador ya puesto, mergea solo si hay
-// un veredicto del Reviewer POSTERIOR al marcador (review de PR #383, 🔴). Más las
+// un veredicto del Reviewer POSTERIOR al marcador (review de PR #383, 🔴); un
+// veredicto que cita el marcador no es marcador, y sin veredicto posterior el gate
+// re-convoca una vez por head y luego escala (AP-163, central#494). Más las
 // costuras con los dos llamadores. Cuelga del piggyback de
 // `check-embedded-js.mjs`. Verde: exit 0.
 import { existsSync, mkdtempSync, readFileSync, symlinkSync } from 'fs';
@@ -170,13 +172,56 @@ if (existsSync(EM)) {
   const g3 = await gate({ prComments: [LGTM(98), MK(99), MARCA], labels: ['ci-verde'] });
   caso('gate real: clave ya marcada, LGTM solo ANTERIOR al marcador, sin label `lgtm` ⇒ NO mergea y no re-comenta (GATE 2 sin respaldo, AP-139)',
     !g3.merged && reAvisos(g3) === 0 && g3.comments.some(c => c.body.includes('LGTM no vigente')));
+  // g4 ≡ (i) de AP-163: sin `needs-review` ni `rect-reconvocada` ⇒ re-convoca una vez.
+  const RECONV = RV.marcaReconvocada(['ADR-5·R·1'], H1);
+  const reconv = w => w.comments.filter(c => c.body.includes(RECONV)).length;
   const g4 = await gate({ prComments: [LGTM(98), MK(99), MARCA] });
   caso('gate real: clave ya marcada, label `lgtm` re-puesta sin veredicto posterior ⇒ NO mergea', !g4.merged && reAvisos(g4) === 0);
+  caso('(i) AP-163: sin `needs-review` ni `rect-reconvocada` ⇒ un `rect-reconvocada`, `needs-review` puesto, 0 merges',
+    !g4.merged && reconv(g4) === 1 && g4.added.includes('needs-review') && !g4.added.includes('stalled'));
+  const RECONV_PREV = { id: 101, body: `re-convoco\n${RECONV}`, user: { login: REV } };
+  const gj = await gate({ prComments: [LGTM(98), MK(99), MARCA, RECONV_PREV] });
+  caso('(j) AP-163: `rect-reconvocada` del mismo head ⇒ `stalled` + `estado:esperando-architect`, sin segundo `needs-review`',
+    !gj.merged && gj.added.includes('stalled') && gj.added.includes('estado:esperando-architect') && !gj.added.includes('needs-review') && reconv(gj) === 1);
+  const gk = await gate({ prComments: [LGTM(98), MK(99), MARCA, { id: 101, body: RV.marcaReconvocada(['ADR-5·R·1'], '2'.repeat(40)), user: { login: REV } }] });
+  caso('(k) AP-163: `rect-reconvocada` de OTRO head ⇒ re-convoca (caso i)',
+    !gk.merged && reconv(gk) === 1 && gk.added.includes('needs-review') && !gk.added.includes('stalled'));
+  const gl = await gate({ prComments: [LGTM(98), MK(99), MARCA], labels: ['lgtm', 'ci-verde', 'needs-review'] });
+  const extra = gl.comments.slice(3).filter(c => !c.body.includes('<!-- epic-merge-diag -->'));
+  caso('(l) AP-163: con `needs-review` ya puesta ⇒ 0 comentarios nuevos aparte del diag, sin merge',
+    !gl.merged && extra.length === 0 && gl.comments.some(c => c.body.includes('convocatoria viva')) && reconv(gl) === 0 && !gl.added.includes('needs-review') && !gl.added.includes('stalled'));
+  // (a) en el gate real: LGTM POSTERIOR que CITA el marcador ⇒ mergea (asesoramiento#4587).
+  const ga = await gate({ prComments: [LGTM(98), MK(99), MARCA, { id: 100, body: `LGTM\nJuzgo ADR-5·R·1: ${RV.marcador('ADR-5·R·1')}`, user: { login: REV } }] });
+  caso('gate real (a): LGTM posterior que CITA el marcador ⇒ mergea sin re-avisar ni re-convocar', ga.merged && reAvisos(ga) === 0 && reconv(ga) === 0);
   // Módulo: `consumida` con la relación de orden.
   caso('`consumida`: veredicto anterior al marcador ⇒ false', RV.consumida([LGTM(1), MARCA], 'ADR-5·R·1', REV) === false);
   caso('`consumida`: REVIEW posterior ⇒ true', RV.consumida([MARCA, { body: 'REVIEW\nx', user: { login: REV } }], 'ADR-5·R·1', REV) === true);
   caso('`consumida`: LGTM posterior de OTRO login ⇒ false', RV.consumida([MARCA, { body: 'LGTM', user: { login: 'y' } }], 'ADR-5·R·1', REV) === false);
   caso('`consumida`: sin marcador ⇒ false', RV.consumida([LGTM(1)], 'ADR-5·R·1', REV) === false);
+  // AP-163 (central#494): un veredicto no es un marcador.
+  const K = 'ADR-5·R·1';
+  const CITA = (v) => ({ body: `${v}\nJuzgo ${K}: ${RV.marcador(K)}`, user: { login: REV } });
+  caso('(a) `[aviso, LGTM que cita el marcador]` ⇒ consumida true', RV.consumida([MARCA, CITA('LGTM')], K, REV) === true);
+  caso('(b) `[aviso, LGTM sin marcador]` ⇒ consumida true', RV.consumida([MARCA, LGTM(1)], K, REV) === true);
+  caso('(c) `[LGTM, aviso]` ⇒ consumida false', RV.consumida([LGTM(1), MARCA], K, REV) === false);
+  caso('(d) `[aviso, LGTM que cita, segundo aviso]` ⇒ consumida false', RV.consumida([MARCA, CITA('LGTM'), MARCA], K, REV) === false);
+  caso('(e) `[aviso, REVIEW que cita el marcador]` ⇒ consumida true', RV.consumida([MARCA, CITA('REVIEW')], K, REV) === true);
+  caso('(f) marcador solo dentro de un LGTM, sin aviso ⇒ yaMarcada false', RV.yaMarcada([CITA('LGTM')], K) === false);
+  caso('(f) … y el veredicto lo cuenta aunque lo escriba otro login', RV.yaMarcada([{ ...CITA('NITS'), user: { login: 'otro' } }], K) === false);
+  caso('(g) `[aviso]` ⇒ yaMarcada true, consumida false', RV.yaMarcada([MARCA], K) === true && RV.consumida([MARCA], K, REV) === false);
+  caso('(h) veredicto de OTRO login tras el aviso ⇒ consumida false', RV.consumida([MARCA, { ...CITA('LGTM'), user: { login: 'y' } }], K, REV) === false);
+  // AP-163: decisión pura de la rama `sinVeredicto`.
+  const D = (o) => RV.decidirSinVeredicto({ comments: [MARCA], claves: [K], head: H1, ...o });
+  caso('(m) último veredicto `REVIEW` ⇒ creator', D({ ultimoVeredicto: 'REVIEW' }) === 'creator' && D({ ultimoVeredicto: 'NITS' }) === 'creator');
+  caso('(n) PR en draft ⇒ creator (aun con `needs-review`)', D({ draft: true, labels: ['needs-review'] }) === 'creator');
+  caso('decidir: `needs-review` puesta ⇒ esperando', D({ labels: ['needs-review'], ultimoVeredicto: 'LGTM' }) === 'esperando');
+  caso('decidir: sin `rect-reconvocada` ⇒ reconvoca', D({ ultimoVeredicto: 'LGTM' }) === 'reconvoca');
+  const RC = { body: RV.marcaReconvocada([K], H1), user: { login: REV } };
+  caso('decidir: `rect-reconvocada` del head ⇒ escala', D({ comments: [MARCA, RC] }) === 'escala');
+  caso('decidir: ya escalado para el head ⇒ escalada (una vez por head)', D({ comments: [MARCA, RC, { body: RV.marcaEscalada([K], H1) }] }) === 'escalada');
+  caso('decidir: `rect-reconvocada` de otras claves ⇒ reconvoca', D({ comments: [MARCA, { body: RV.marcaReconvocada(['ADR-5·R·2'], H1) }] }) === 'reconvoca');
+  caso('decidir: `rect-reconvocada` citado dentro de un veredicto no cuenta', D({ comments: [MARCA, { body: `LGTM\n${RV.marcaReconvocada([K], H1)}`, user: { login: REV } }] }) === 'reconvoca');
+  caso('marcaReconvocada: claves ordenadas y unidas por coma + head7', RV.marcaReconvocada(['B', 'A'], 'abcdef0123') === '<!-- rect-reconvocada: A,B abcdef0 -->');
 }
 
 if (fallos.length) {

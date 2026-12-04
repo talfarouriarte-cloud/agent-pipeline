@@ -51,7 +51,6 @@ async function cargarCfg({ github, O, ref }) {
 }
 
 const marcador = (clave) => `${RECT_MARK}: ${clave} -->`;
-const yaMarcada = (comments, clave) => (comments || []).some((c) => (c.body || '').includes(marcador(clave)));
 // ¿Hay un veredicto del Reviewer (`login`) POSTERIOR al último marcador de la
 // clave? `comments` en orden cronológico (el de `listComments` paginado). Sin
 // esto, una clave ya marcada dejaba pasar el merge: el marcador retira `lgtm`,
@@ -59,13 +58,43 @@ const yaMarcada = (comments, clave) => (comments || []).some((c) => (c.body || '
 // ANTERIOR a la rectificación (review de PR #383, 🔴). Misma relación de orden
 // que el guard del belt `watchdog-lgtm-rematerialize` (AP-024).
 const VEREDICTO_RE = /^\s*(LGTM|REVIEW|NITS)\b/;
+// Un veredicto NO es un marcador (AP-163, central#494): un comentario cuyo body
+// casa `VEREDICTO_RE` no porta el marcador aunque lo cite literal, lo escriba
+// quien lo escriba. Sin esto, un LGTM que copiaba el marcador del aviso pasaba a
+// ser «el último marcador» y `consumida` no veía nada detrás (asesoramiento#4587).
+const esVeredicto = (c) => VEREDICTO_RE.test((c && c.body) || '');
+const portaMarca = (c, clave) => ((c && c.body) || '').includes(marcador(clave)) && !esVeredicto(c);
+const yaMarcada = (comments, clave) => (comments || []).some((c) => portaMarca(c, clave));
 const consumida = (comments, clave, login) => {
   const cs = comments || [];
   let iMarca = -1;
-  cs.forEach((c, i) => { if ((c.body || '').includes(marcador(clave))) iMarca = i; });
+  cs.forEach((c, i) => { if (portaMarca(c, clave)) iMarca = i; });
   if (iMarca < 0) return false;
-  return cs.slice(iMarca + 1).some((c) => c.user && c.user.login === login && VEREDICTO_RE.test(c.body || ''));
+  return cs.slice(iMarca + 1).some((c) => c.user && c.user.login === login && esVeredicto(c));
 };
+
+// Rama `sinVeredicto` del gate de epic-merge (AP-163): rectificaciones YA
+// marcadas sin veredicto posterior. Antes era terminal y silenciosa
+// (`estado:esperando-reviewer` sin re-convocar). Decisión pura, la I/O la hace
+// el llamador:
+//   · 'creator'    — draft o último veredicto `REVIEW`/`NITS` (turno del Creator;
+//                    defensiva en el gate real: GATE 2 ya corta antes con esos veredictos);
+//   · 'esperando'  — `needs-review` puesta: la convocatoria está viva;
+//   · 'reconvoca'  — sin `rect-reconvocada` para este head y claves: comentar y re-convocar UNA vez;
+//   · 'escala'     — ya re-convocado para este head: `stalled` + `estado:esperando-architect`;
+//   · 'escalada'   — ya escalado para este head: solo diag (una sola vez por head).
+// Los marcadores propios solo cuentan fuera de un veredicto (misma regla que arriba).
+const clavesTxt = (claves) => [...claves].sort().join(',');
+const marcaReconvocada = (claves, head) => `<!-- rect-reconvocada: ${clavesTxt(claves)} ${String(head || '').slice(0, 7)} -->`;
+const marcaEscalada = (claves, head) => `<!-- rect-reconvocada-escalada: ${clavesTxt(claves)} ${String(head || '').slice(0, 7)} -->`;
+const conMarca = (comments, m) => (comments || []).some((c) => ((c && c.body) || '').includes(m) && !esVeredicto(c));
+function decidirSinVeredicto({ comments, claves, head, draft = false, labels = [], ultimoVeredicto = null }) {
+  if (draft || ultimoVeredicto === 'REVIEW' || ultimoVeredicto === 'NITS') return 'creator';
+  if ((labels || []).includes('needs-review')) return 'esperando';
+  if (!conMarca(comments, marcaReconvocada(claves, head))) return 'reconvoca';
+  if (!conMarca(comments, marcaEscalada(claves, head))) return 'escala';
+  return 'escalada';
+}
 
 // [{ clave, linea }] de las rectificaciones añadidas en la base desde el punto
 // de partida del PR (`pr.base.sha…pr.base.ref`) atribuidas a un ADR/AP que el
@@ -153,4 +182,4 @@ async function detectar({ github, O, pr, cfg = null, warn = () => {}, info = () 
   return [...rects.values()].map((r) => ({ clave: r.key, linea: r.head }));
 }
 
-module.exports = { RECT_MARK, RECT_MARK_RE, ADR_HEAD, RECT_ORD, RECT_VOCAB, RECT_DATE, rectCand, escRe, marcador, yaMarcada, consumida, cargarCfg, detectar };
+module.exports = { RECT_MARK, RECT_MARK_RE, ADR_HEAD, RECT_ORD, RECT_VOCAB, RECT_DATE, rectCand, escRe, marcador, VEREDICTO_RE, esVeredicto, yaMarcada, consumida, marcaReconvocada, marcaEscalada, decidirSinVeredicto, cargarCfg, detectar };
