@@ -1397,6 +1397,8 @@ La clase que motivó el hard stop serial (AP-033, incidente finplan#1298/#1299) 
 **Coste de revertir.** Bajo y por piezas: el bloque del scan es autocontenido (un `for` con su `try`) y se elimina con el guard `rectHold` de AP-024 y la rama `rectHold` del dispatcher; la fila de `protocol.md` y el bullet de `reviewer.md` se revierten con esta entrada. Sin migración de estado: los marcadores ya emitidos quedan como rastro histórico inerte.
 
 **Fecha.** 2026-07-27.
+
+> **Enmienda (2026-12-04, AP-163, central#494).** La espera de una rectificación ya marcada sin veredicto posterior deja de ser silenciosa: el gate de merge re-convoca una vez por head (`rect-reconvocada`) y luego escala (`stalled` + `estado:esperando-architect`).
 ---
 
 ## AP-056 — `issues: write` en el cap de permisos del job `detect` del Watchdog + fail-soft en el marcador de asentamiento: las escrituras sobre ISSUES añadidas por AP-038/AP-039/AP-048 corrían bajo un cap diseñado cuando detect era solo-lectura — throw sin capturar ⇒ scan muerto en cada tick: EJECUTADA
@@ -3345,6 +3347,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 
 > **Enmienda (2026-11-04, AP-141, central#412).** §3 no cambia su efecto: la base modificada sigue con `update-branch` y menos de 3 marcadores, y `stalled` a partir de 3. `decidirReintentoMerge` añade un parámetro, `({ mensaje, status, reintentosPrevios, intento5xx })`, y una rama (b) para los 5xx entre la base modificada (a) y `diag` (c). El `catch` del merge clasifica primero sin el conteo y solo pagina los comentarios del PR si sale la rama (a). Un 5xx de GitHub se reintenta en el mismo run, como mucho 3 intentos; ver AP-141.
 
+> **Enmienda (2026-12-04, AP-163, central#494).** «Consumida»: un veredicto que cita el marcador cuenta como veredicto, no como marcador; `yaMarcada` y `consumida` ignoran los veredictos al buscar el marcador.
+
 ## AP-126 — Dependencias entre sueltos (`depende-de`) y `pause-agents` fuera del selector de cola; el guard serial retiene el arm con dependencia abierta y el kill-switch devuelve `en-cola` sin pop (2026-11-01)
 
 **Contexto.** Ruling de la revisión mensual de noviembre, posición 5 (central#375, P0; funde #338). Crítica cerrada en ronda 3 con `critica-na` (AP-117/119). Hay seis lectores de la cola: los cuatro puntos de AP-103 §2, `liberarCola` del Watchdog y la cesión a urgente (`cederEslabon`). Todos ordenan con `vendored/scripts/cola-prioridad.cjs`, y ninguno leía dependencias ni la pausa POR ÍTEM:
@@ -4521,3 +4525,34 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 **Criterio falsable (30 días, central y asesoramiento).** 0 comentarios `watchdog-turn-relaunch` del tipo «LGTM sobre X, head Y» en los que Y ya era el head del PR cuando arrancó el run del Reviewer que revisó X; 0 PRs del central con commit de workflows que necesiten una segunda sesión del Reviewer sin cambios entre las dos; banco verde.
 
 **Fecha.** 2026-12-01.
+
+## AP-163 — Un veredicto que cita el marcador de rectificación en vuelo cuenta como veredicto, y la espera sin veredicto deja de ser silenciosa; enmienda AP-125 (definición de «consumida») y AP-055 (2026-12-04)
+
+**Contexto.** central#494, P0 declarada por el propietario. Ruling de la revisión mensual del 2026-12-04, fuera de ciclo, posición 42 (crítica: LGTM en la ronda 1). En asesoramiento#4587, `epic-merge` avisó de la rectificación `ADR-384·R·2` y re-convocó al Reviewer (AP-055/AP-125). El Reviewer dio LGTM y copió en él el marcador literal. `consumida` tomaba como «el marcador» el **último** comentario que lo contenía, que pasó a ser el propio LGTM, y detrás no había veredicto: `false`. La rama `sinVeredicto` del gate ponía `estado:esperando-reviewer`, escribía el diag y salía, sin re-convocar ni `stalled`. El PR, con CI verde y LGTM vigente, quedó parado hasta que el Architect del consumidor re-convocó a mano (20 min, una sesión extra del Reviewer).
+
+**Decisión.**
+1. **Un veredicto no es un marcador** (`vendored/scripts/rect-en-vuelo.cjs`). Un comentario cuyo body casa `VEREDICTO_RE` (`^\s*(LGTM|REVIEW|NITS)\b`) no porta el marcador aunque lo cite, lo escriba quien lo escriba. `yaMarcada` solo cuenta comentarios con `marcador(clave)` que no son veredictos. En `consumida`, el «último marcador» es el último comentario de esa misma clase, y un veredicto de `login` posterior la consume, cite o no el marcador. Si el marcador solo aparece en veredictos, `yaMarcada` es `false` y la rectificación se trata como nueva (aviso, retirada de `lgtm`, re-convocatoria). Firmas sin cambios; los dos llamadores (`epic-merge.yml` y el scan de `watchdog.yml`) no cambian por este punto.
+2. **La rama `sinVeredicto` de `epic-merge` re-convoca una vez y luego escala.** Decisión pura `decidirSinVeredicto` en el mismo módulo; la I/O la hace el gate:
+   - draft, o último veredicto `REVIEW`/`NITS` ⇒ `estado:esperando-creator` y diag;
+   - `needs-review` ya puesta ⇒ `estado:esperando-reviewer` y diag (convocatoria viva);
+   - si no, y no hay un `<!-- rect-reconvocada: <claves> <head7> -->` para este head y claves ⇒ ese comentario, `needs-review` quitada y vuelta a poner por PAT (como la rama `nuevos`), `estado:esperando-reviewer`;
+   - con `rect-reconvocada` para este head ⇒ comentario con las claves sin veredicto y `<!-- rect-reconvocada-escalada: <claves> <head7> -->`, `stalled` + `estado:esperando-architect`; con la escalada ya publicada para ese head, solo diag (una vez por head).
+   
+   En ningún caso mergea. `<claves>`: ordenadas y unidas por coma; `<head7>`: 7 primeros caracteres del head real (`pf.head.sha`). Los marcadores citados dentro de un veredicto no cuentan. Graft sin `decidirSinVeredicto` ⇒ statu quo (espera con diag).
+3. **Mandato del Reviewer** (`reviewer.md`, sub-paso del marcador `rectificacion-en-vuelo`): cita la clave como texto, sin copiar el comentario HTML del marcador. `protocol.md`: fila de `rect-reconvocada` / `rect-reconvocada-escalada` y anotación en la de `rectificacion-en-vuelo`.
+4. **Banco** `scripts/check-rect-en-vuelo.mjs`: casos (a)–(h) del módulo, (a) también en el gate real; (i)–(l) sobre el step real `Evaluar y mergear`; (m)–(n) sobre `decidirSinVeredicto`.
+
+**Decisiones del Creator declaradas.**
+- *(m) y (n) sobre la función pura*: en el gate real, GATE 2 corta antes con `REVIEW`/`NITS` (`lgtmVigente` exige `ultimoEsLgtm`) y con draft; esa sub-rama de GATE 4 es defensiva y solo una función pura la ve fallar (no bloqueante de la crítica).
+- *Marcador de escalada propio* (`rect-reconvocada-escalada`): hace verificable por estado el «una sola vez por head». En la práctica el gate de escalada abierta (AP-136) ya corta antes mientras `estado:esperando-architect` siga puesta.
+- *`estado:esperando-architect` en `STATUS_DESC`* (espejo `epic-merge / gate`), no en `ESTADOS`: no se retira con el siguiente `setStatus`; la limpia architect-resolve, como en AP-136.
+
+**Qué NO.** Nadie escribe un veredicto en nombre del Reviewer. No cambian `detectar`, las claves ni el formato del marcador `rectificacion-en-vuelo`. No cambian la rama `nuevos` ni el scan del Watchdog más allá de lo que les llega por `yaMarcada`. El belt AP-024 del Watchdog exige un marcador estrictamente posterior al veredicto, así que un veredicto que lo cita no lo activa: sin cambio. Labels nuevas: cero. Superficie `workflow_call` sin cambios.
+
+**Riesgos declarados.** (a) Residual de la crítica: `estado:esperando-architect` no está en `ESTADOS`; un `setStatus` posterior (p. ej. `estado:esperando-ci`) no la retira y pueden convivir dos `estado:*` hasta que architect-resolve la limpie. (b) Un comentario de aviso redactado empezando por `LGTM`/`REVIEW`/`NITS` dejaría de contar como marcador; los avisos de `epic-merge` y del Watchdog empiezan por `**`.
+
+**Términos de AP-099.** (a) bloqueo sin salida autónoma y sin label que avise; (b) una sesión del Reviewer por ocurrencia.
+
+**Criterio falsable (30 días, asesoramiento).** 0 PRs con un veredicto del Reviewer posterior al aviso de rectificación y el diag «ya marcada sin veredicto del Reviewer POSTERIOR»; 0 PRs con ese diag que pasen más de dos ticks del Watchdog sin `needs-review`, `stalled` ni merge; banco verde.
+
+**Fecha.** 2026-12-04.

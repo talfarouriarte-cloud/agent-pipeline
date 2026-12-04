@@ -414,6 +414,7 @@ jobs:
               'estado:esperando-ci': ['pending', 'Esperando CI verde'],
               'estado:esperando-reviewer': ['pending', 'Esperando veredicto del Reviewer'],
               'estado:esperando-creator': ['pending', 'Veredicto REVIEW/NITS abierto: turno del Creator'],
+              'estado:esperando-architect': ['pending', 'Escalado al Architect: espera su ruling'],
               'lgtm-sin-sha': ['pending', 'LGTM sin SHA revisado: espera el relleno del Watchdog (AP-139)'],
               'merged': ['success', 'Gate satisfecho: mergeado por epic-merge'],
               'manual': ['success', 'Mergeado manualmente; sentinels procesados'],
@@ -1441,8 +1442,10 @@ jobs:
               // por clave), retirar `lgtm`, `needs-review` por PAT (remove+add)
               // salvo draft o `REVIEW`/`NITS` vigente (excepciones de AP-055), y
               // no mergeo. Clave YA marcada: el merge exige un veredicto del
-              // Reviewer POSTERIOR al marcador (`RV.consumida`); sin él, espero
-              // sin volver a comentar (el cap 1 por clave se mantiene). Sin esa
+              // Reviewer POSTERIOR al marcador (`RV.consumida`; un veredicto que
+              // cita el marcador es veredicto, no marcador — AP-163); sin él,
+              // re-convoco una vez por head y luego escalo (AP-163), sin re-avisar
+              // la rectificación (el cap 1 por clave se mantiene). Sin esa
               // relación de orden, el respaldo por comentarios de GATE 2
               // resucita el LGTM anterior a la rectificación y el merge pasa.
               // Sin módulo o con la lectura caída: aviso y el merge sigue como
@@ -1469,9 +1472,9 @@ jobs:
                       sinVeredicto = rects.filter(r => RV.yaMarcada(rcs, r.clave) && !RV.consumida(rcs, r.clave, REVIEWER_LOGIN));
                     }
                   } catch (e) { core.warning(`[epic-merge] rect-en-vuelo #${prNumber}: ${e.message} — gate de rectificación no evaluado; el Watchdog conserva su detector.`); }
+                  const vs = rcs.filter(c => c.user && c.user.login === REVIEWER_LOGIN && /^\s*(LGTM|REVIEW|NITS)\b/.test(c.body || ''));
+                  const lastV = vs.length ? (vs[vs.length - 1].body || '').trim().split(/\s/)[0].replace(':', '') : null;
                   if (nuevos.length) {
-                    const vs = rcs.filter(c => c.user && c.user.login === REVIEWER_LOGIN && /^\s*(LGTM|REVIEW|NITS)\b/.test(c.body || ''));
-                    const lastV = vs.length ? (vs[vs.length - 1].body || '').trim().split(/\s/)[0].replace(':', '') : null;
                     const reconvoca = !(pf && pf.draft) && lastV !== 'REVIEW' && lastV !== 'NITS';
                     const lista = nuevos.map(r => `- \`${r.clave}\` — ${r.linea}`).join('\n');
                     await github.rest.issues.createComment({ owner, repo, issue_number: prNumber,
@@ -1486,8 +1489,44 @@ jobs:
                     return;
                   }
                   if (sinVeredicto.length) {
-                    await setStatus(prNumber, 'estado:esperando-reviewer');
-                    await diag(prNumber, `rectificación ${sinVeredicto.map(r => '`' + r.clave + '`').join(', ')} ya marcada sin veredicto del Reviewer POSTERIOR al marcador; el LGTM vigente es anterior. No mergeo.`);
+                    // AP-163 (central#494): la espera sin veredicto deja de ser
+                    // terminal y silenciosa. Re-convoca UNA vez por head y claves
+                    // (marcador `rect-reconvocada`); si ya se re-convocó para este
+                    // head, `stalled` + `estado:esperando-architect` (una vez por
+                    // head). Draft o `REVIEW`/`NITS` ⇒ turno del Creator; con
+                    // `needs-review` puesta la convocatoria está viva. Nunca mergea.
+                    // Graft viejo sin `decidirSinVeredicto` ⇒ statu quo.
+                    const claves = sinVeredicto.map(r => r.clave);
+                    const cl = claves.map(k => '`' + k + '`').join(', ');
+                    const headSha = (pf || pr).head.sha;
+                    const accion = typeof RV.decidirSinVeredicto === 'function'
+                      ? RV.decidirSinVeredicto({ comments: rcs, claves, head: headSha, draft: !!(pf && pf.draft), labels: ((pf || pr).labels || []).map(l => l.name), ultimoVeredicto: lastV })
+                      : 'esperando';
+                    if (accion === 'creator') {
+                      await setStatus(prNumber, 'estado:esperando-creator');
+                      await diag(prNumber, `rectificación ${cl} ya marcada sin veredicto del Reviewer POSTERIOR al marcador; ${pf && pf.draft ? 'PR en draft' : `veredicto vigente \`${lastV}\``}: turno del Creator. No mergeo.`);
+                    } else if (accion === 'reconvoca') {
+                      await github.rest.issues.createComment({ owner, repo, issue_number: prNumber,
+                        body: `**epic-merge · rectificación marcada sin veredicto posterior: re-convoco al Reviewer (AP-163)**: ${cl} ya tiene su aviso en este PR, pero no hay un veredicto del Reviewer POSTERIOR a él sobre el head \`${headSha.slice(0, 7)}\`. Re-aplicada \`needs-review\` por PAT (una vez por head). Si tampoco basta, el siguiente paso es \`stalled\` + \`estado:esperando-architect\`. No mergeo.\n\n@reviewer: pronúnciate sobre cada clave listada; cítala como texto, sin copiar el marcador HTML.\n\n${RV.marcaReconvocada(claves, headSha)}` });
+                      await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name: 'needs-review' }).catch(() => {});
+                      await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['needs-review'] });
+                      await setStatus(prNumber, 'estado:esperando-reviewer');
+                      await diag(prNumber, `rectificación ${cl} ya marcada sin veredicto del Reviewer POSTERIOR al marcador; re-convoco al Reviewer (AP-163). No mergeo.`);
+                    } else if (accion === 'escala') {
+                      await github.rest.issues.createComment({ owner, repo, issue_number: prNumber,
+                        body: `**epic-merge · rectificación sin veredicto tras la re-convocatoria: escalo (AP-163)**: siguen sin veredicto del Reviewer POSTERIOR a su aviso, sobre el head \`${headSha.slice(0, 7)}\`, las claves ${cl}. Ya re-convoqué una vez para este head sin resultado. \`stalled\` + \`estado:esperando-architect\`. No mergeo.\n\n${RV.marcaEscalada(claves, headSha)}` });
+                      await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['stalled'] });
+                      await setStatus(prNumber, 'estado:esperando-architect');
+                      await diag(prNumber, `rectificación ${cl} sin veredicto tras la re-convocatoria del head ${headSha.slice(0, 7)}: stalled + estado:esperando-architect (AP-163). No mergeo.`);
+                    } else if (accion === 'escalada') {
+                      // AP-163 §2: escalada ya publicada para este head ⇒ solo
+                      // diag. Sin `estado:esperando-reviewer`: no hay convocatoria
+                      // viva (el Architect ya retiró `estado:esperando-architect`).
+                      await diag(prNumber, `rectificación ${cl} ya marcada sin veredicto del Reviewer POSTERIOR al marcador; ya escalado para el head ${headSha.slice(0, 7)} (AP-163). No mergeo.`);
+                    } else {
+                      await setStatus(prNumber, 'estado:esperando-reviewer');
+                      await diag(prNumber, `rectificación ${cl} ya marcada sin veredicto del Reviewer POSTERIOR al marcador; convocatoria viva (\`needs-review\`). No mergeo.`);
+                    }
                     return;
                   }
                 }
