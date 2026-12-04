@@ -1998,6 +1998,10 @@ jobs:
       # excluye el gate 0; con el gate cerrado la excluyen (iv) `lgtm` y (v) sin
       # contendiente AP-100 §1 (`merge-mecanico.cjs`, fail-closed). Y si alguien
       # empuja antes, el push fast-forward se rechaza (`push-rechazado`).
+      # AP-164 (central#496): el módulo mezcla con `--fetch` (base y head vivos);
+      # una mezcla limpia es `sin-conflicto`: el primero de un head deja el
+      # comentario `watchdog-append-sin-conflicto` en lugar del ping (segunda
+      # excepción al fail-open, junto a `soloMecanico`); el segundo, ping.
       # `final` (enmienda E1): el step publica `watchdog-merge-mecanico` ANTES
       # del push, no toca `lgtm`/`ci-verde` y «Materializar» mergea con `sha: M`.
       # AP-144: los gates de E1 se leen en vivo antes del marcador; tras el push
@@ -2049,7 +2053,11 @@ jobs:
             [ -z "$NUM" ] && continue
             if [ ! -f "$MOD" ]; then put "$NUM" '{"ok":false,"na":"modulo-ausente"}'; continue; fi
             if [ ! -d .repo/.git ]; then put "$NUM" '{"ok":false,"na":"checkout-fallido"}'; continue; fi
-            OUT=$(node "$MOD" --repo .repo --base "$IN_DEFAULT_BRANCH" --head "$REF")
+            # AP-164 (central#496): `--fetch` trae base y head VIVOS antes de mezclar.
+            # El checkout fija `origin/<base>` al `github.sha` del evento y entre la
+            # creación del run y este step pasan la cola y el settle: sin el fetch la
+            # mezcla iba contra una base vieja y salía «sin conflicto».
+            OUT=$(node "$MOD" --repo .repo --base "$IN_DEFAULT_BRANCH" --head "$REF" --fetch)
             echo "PR #$NUM ($REF): $OUT"
             if printf '%s' "$OUT" | grep -q '"ok":true'; then
               # AP-142 E1: con LGTM vigente sobre H0 y `ci-verde`, el marcador
@@ -2326,13 +2334,33 @@ jobs:
                 } else {
                   const na = String((r0 && r0.na) || 'sin-resultado').replace(/[^a-z-]/g, '') || 'sin-resultado';
                   if (r0 && r0.detalle) core.info(`PR #${c.number}: na ${na} — ${r0.detalle}`);
+                  // AP-164: el detalle viaja al ping y al notice saneado (letras,
+                  // cifras, espacios y `. , : / ( ) - _`; ni arrobas ni marcas HTML)
+                  // y recortado a 160 caracteres.
+                  const detalle = r0 && r0.detalle ? String(r0.detalle).replace(/[^\p{L}\p{N} .,:/()_-]/gu, '').slice(0, 160).trim() : '';
                   // AP-142: con el gate 0 cerrado (`soloMecanico`) no hay ping LLM:
                   // podría chocar con una sesión del Creator; sigue detrás del gate.
                   if (c.soloMecanico) { core.notice(`PR #${c.number}: merge mecánico no aplica (${na}); sin ping LLM con el Gate 0 cerrado (AP-142).`); continue; }
+                  // AP-164: `sin-conflicto` (la mezcla con la base viva no da conflicto
+                  // aunque el scan vio `dirty`) no gasta una sesión del Creator a la
+                  // primera: el primero de un head deja `watchdog-append-sin-conflicto`
+                  // (sin ping ni cap) y espera al siguiente tick; el segundo sobre el
+                  // mismo head vuelve al ping de rebase.
+                  if (na === 'sin-conflicto') {
+                    const SC_MARK = `<!-- watchdog-append-sin-conflicto: ${String(c.head_sha || '').replace(/[^0-9a-f]/g, '')} -->`;
+                    const SC_RE = new RegExp(`^${SC_MARK}$`, 'm');
+                    const cs = await github.paginate(github.rest.issues.listComments, { ...O, issue_number: c.number, per_page: 100 });
+                    if (!cs.some(x => SC_RE.test(x.body || ''))) {
+                      await patCall('POST', `/issues/${c.number}/comments`, {
+                        body: `**watchdog · merge mecánico (AP-164)**: la mezcla local con la base viva no da conflicto; espero al siguiente tick.\n\n${SC_MARK}\n${CAPA}` });
+                      core.notice(`PR #${c.number}: merge mecánico sin conflicto contra la base viva; espero al siguiente tick (sin ping de rebase, AP-164).`);
+                      continue;
+                    }
+                  }
                   await patCall('POST', `/issues/${c.number}/comments`, {
-                    body: `${REBASE_MARK}\n@claude rebasa esta rama sobre \`origin/${process.env.IN_DEFAULT_BRANCH}\` y resuelve los conflictos (watchdog: PR en conflicto sin checks posibles — sin merge-ref no corren CI ni Reviewer). Alcance intacto: solo rebase + resolución. <!-- ping-creator -->\n<!-- watchdog-rebase-append-na: ${na} -->\n${CAPA}`,
+                    body: `${REBASE_MARK}\n@claude rebasa esta rama sobre \`origin/${process.env.IN_DEFAULT_BRANCH}\` y resuelve los conflictos (watchdog: PR en conflicto sin checks posibles — sin merge-ref no corren CI ni Reviewer). Alcance intacto: solo rebase + resolución. <!-- ping-creator -->\n${detalle ? `Detalle del merge mecánico: ${detalle}\n` : ''}<!-- watchdog-rebase-append-na: ${na} -->\n${CAPA}`,
                   });
-                  core.notice(`PR #${c.number}: dirty sin checks (append-only: ${na}); ping de rebase ${(Number(c.rebases) || 0) + 1}/2.`);
+                  core.notice(`PR #${c.number}: dirty sin checks (append-only: ${na}${detalle ? ` — ${detalle}` : ''}); ping de rebase ${(Number(c.rebases) || 0) + 1}/2.`);
                 }
               } catch (e) { core.warning(`append-only #${c.number}: ${e.message}`); }
             }
