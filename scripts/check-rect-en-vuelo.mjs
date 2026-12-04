@@ -190,6 +190,11 @@ if (existsSync(EM)) {
   const extra = gl.comments.slice(3).filter(c => !c.body.includes('<!-- epic-merge-diag -->'));
   caso('(l) AP-163: con `needs-review` ya puesta ⇒ 0 comentarios nuevos aparte del diag, sin merge',
     !gl.merged && extra.length === 0 && gl.comments.some(c => c.body.includes('convocatoria viva')) && reconv(gl) === 0 && !gl.added.includes('needs-review') && !gl.added.includes('stalled'));
+  const ESC_PREV = { id: 102, body: `escalo\n${RV.marcaEscalada(['ADR-5·R·1'], H1)}`, user: { login: REV } };
+  const ge = await gate({ prComments: [LGTM(98), MK(99), MARCA, RECONV_PREV, ESC_PREV] });
+  const extraE = ge.comments.slice(5).filter(c => !c.body.includes('<!-- epic-merge-diag -->'));
+  caso('AP-163 escalada: `rect-reconvocada-escalada` del mismo head ⇒ solo diag, sin `estado:esperando-reviewer`, sin merge',
+    !ge.merged && extraE.length === 0 && ge.comments.some(c => c.body.includes('ya escalado para el head')) && !ge.added.includes('estado:esperando-reviewer') && !ge.added.includes('needs-review') && !ge.added.includes('stalled'));
   // (a) en el gate real: LGTM POSTERIOR que CITA el marcador ⇒ mergea (asesoramiento#4587).
   const ga = await gate({ prComments: [LGTM(98), MK(99), MARCA, { id: 100, body: `LGTM\nJuzgo ADR-5·R·1: ${RV.marcador('ADR-5·R·1')}`, user: { login: REV } }] });
   caso('gate real (a): LGTM posterior que CITA el marcador ⇒ mergea sin re-avisar ni re-convocar', ga.merged && reAvisos(ga) === 0 && reconv(ga) === 0);
