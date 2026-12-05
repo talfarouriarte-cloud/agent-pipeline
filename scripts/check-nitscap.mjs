@@ -16,8 +16,9 @@
 //    status `error`/`failure` ⇒ rojo, salvo que un status posterior del mismo
 //    contexto lo deje en `success`; `call / Reviewer` y `epic-merge / gate` en
 //    `failure` ⇒ no cuentan;
-//  - `nitscap_pre` ejecutado (cargador compartido): marcador del head ausente,
-//    de otro SHA o `tiempo-agotado diff-incompleto` ⇒ `ok=false`; CI rojo
+//  - `nitscap_pre` ejecutado (cargador compartido): marcador del head `rojo` o
+//    `tiempo-agotado diff-incompleto` ⇒ `ok=false`; marcador ausente o de otro
+//    SHA sin CI rojo ⇒ `ok=true` (AP-165, central#492); CI rojo
 //    completado ⇒ `ok=false`; head real distinto del resuelto al arrancar
 //    (`steps.head`, AP-162) ⇒ `ok=false`, y payload viejo con real = resuelto ⇒ `ok=true`;
 //    lectura fallida ⇒ `ok=false`; todo en orden ⇒ `ok=true`; repo sin config y
@@ -95,9 +96,12 @@ async function casoPre({ payloadHead = HEAD, resuelto = HEAD, head = HEAD, confi
   return out;
 }
 ok((await casoPre()).ok === 'true', 'nitscap_pre: marcador verde del head y CI sin rojo ⇒ ok=true');
-ok((await casoPre({ comentarios: [] })).ok === 'false', 'nitscap_pre: marcador del head ausente ⇒ ok=false');
-ok((await casoPre({ comentarios: [marca('b'.repeat(40))] })).ok === 'false', 'nitscap_pre: marcador de otro SHA ⇒ ok=false');
-ok((await casoPre({ comentarios: [marca(HEAD, 'rojo')] })).ok === 'false', 'nitscap_pre: marcador `rojo` ⇒ ok=false');
+// AP-165: el marcador atrasado o ausente no veta el cap; solo `rojo` o `tiempo-agotado diff-incompleto` DEL HEAD.
+ok((await casoPre({ comentarios: [] })).ok === 'true', 'nitscap_pre (AP-165): marcador del head ausente y sin CI rojo ⇒ ok=true');
+ok((await casoPre({ comentarios: [marca('b'.repeat(40))] })).ok === 'true', 'nitscap_pre (AP-165): marcador de otro SHA ⇒ ok=true');
+ok((await casoPre({ comentarios: [marca('b'.repeat(40), 'rojo')] })).ok === 'true', 'nitscap_pre (AP-165): `rojo` de otro SHA ⇒ no veta (ok=true)');
+ok((await casoPre({ comentarios: [], runs: [run('ci / test', 'failure')] })).ok === 'false', 'nitscap_pre (AP-165): marcador ausente con CI rojo completado ⇒ ok=false');
+ok((await casoPre({ comentarios: [marca(HEAD, 'rojo')] })).ok === 'false', 'nitscap_pre: marcador `rojo` del head ⇒ ok=false');
 ok((await casoPre({ comentarios: [marca(HEAD, 'tiempo-agotado', ' diff-incompleto')] })).ok === 'false', 'nitscap_pre: `tiempo-agotado diff-incompleto` ⇒ ok=false');
 ok((await casoPre({ comentarios: [marca(HEAD, 'tiempo-agotado')] })).ok === 'true' && (await casoPre({ comentarios: [marca(HEAD, 'sin-config')] })).ok === 'true', 'nitscap_pre: `tiempo-agotado` sin sufijo y `sin-config` ⇒ ok=true');
 ok((await casoPre({ runs: [run('ci / test', 'failure')] })).ok === 'false', 'nitscap_pre: CI rojo completado en el head ⇒ ok=false');

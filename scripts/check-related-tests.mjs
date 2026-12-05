@@ -73,6 +73,15 @@
 // cambiado sin marcador ⇒ invoca con `--solo-heredar`, y el step va antes de
 // los convocantes del Reviewer; (pc-b) marcador del head ⇒ no invoca; (pc-c)
 // sin config ⇒ no invoca; (pc-d) fallo del script ⇒ aviso y sigue.
+// AP-165 (central#492). Costura del step «Marcador related-tests heredado antes
+// de revisar (AP-165)» del job `review` de `reviewer.yml`, ejecutado: (rv-a) va
+// tras el graft y antes de «Run Reviewer», fail-open, token del job; marcador de
+// otro SHA o ausente ⇒ invoca `--solo-heredar` con la base del PR; (rv-b)
+// marcador del head ⇒ no invoca; (rv-c) sin config ⇒ no invoca; (rv-d) fallo del
+// script ⇒ aviso y sigue. Costura textual: en `reviewer.md`, `creator.md`,
+// `protocol.md` y `CLAUDE.loop.md` no sobrevive ninguna de las frases que ataban
+// el LGTM a tener marcador del head (una expresión por ancla), y `reviewer.md`
+// lleva la línea informativa «decide el CI».
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -748,6 +757,78 @@ for (const [caso, listas, re] of [
     'reviewer.md: un marcador «heredado» vale como el original (AP-158)');
   ok(/--solo-heredar/.test(leer('vendored/docs-agents/creator.md')) && /\(b′\) sigue vigente/.test(leer('vendored/docs-agents/creator.md')) && leer('vendored/docs-agents/creator.md').includes('AP-158'),
     'creator.md: (b′) sigue vigente y el post-step hereda el marcador tras un push inerte (AP-158)');
+}
+
+// ── AP-165. Costura del step de herencia del job `review` de reviewer.yml.
+{
+  const wf = yaml.load(readFileSync('.github/workflows/reviewer.yml', 'utf8'));
+  const NAME = 'Marcador related-tests heredado antes de revisar (AP-165)';
+  const pasos = wf.jobs.review?.steps ?? [];
+  const i = pasos.findIndex((s) => s.name === NAME);
+  const idx = (n) => pasos.findIndex((s) => s.name === n);
+  const step = pasos[i];
+  ok(!!step, 'costura AP-165: el step existe en el job `review` de reviewer.yml');
+  ok(i > idx('Graft vendored (capa común servida desde el central — AP-009)') && idx('Graft vendored (capa común servida desde el central — AP-009)') > idx('Checkout')
+    && idx('Run Reviewer') > i, '(rv-a) el step va tras el checkout y el graft y antes de «Run Reviewer»');
+  ok(step?.['continue-on-error'] === true && step?.env?.RT_TOKEN === '${{ github.token }}' && step?.env?.HEAD_SHA === '${{ steps.head.outputs.head }}'
+    && /steps\.nitscap\.outputs\.skip != 'true'/.test(step?.if ?? ''), '(rv-a) fail-open, token del job y head real de AP-162');
+  const run = cargarStep(step?.with?.script ?? '', 'rt_herencia_rev');
+  const HEAD = 'e'.repeat(40);
+  const caso = async ({ config = true, local = HEAD, comentarios = [], status = 0, lanza = false } = {}) => {
+    const w = { spawns: [], warnings: [], notices: [] };
+    const fsFalso = { existsSync: (p) => (p.endsWith('.claude/related-tests.json') ? config : p.endsWith('scripts/related-tests.mjs')) };
+    const cpFalso = {
+      execFileSync: () => `${local}\n`,
+      spawnSync: (cmd, a, o) => { w.spawns.push({ cmd, a, token: o.env.GH_TOKEN }); if (lanza) throw new Error('spawn roto'); return { status, stdout: '', stderr: 'x' }; },
+    };
+    const github = { paginate: async (fn, p) => (await fn(p)).data, rest: { issues: { listComments: async () => ({ data: comentarios }) } } };
+    const core = { info: () => {}, warning: (m) => w.warnings.push(m), notice: (m) => w.notices.push(m) };
+    const req = (m) => (m === 'fs' ? fsFalso : m === 'child_process' ? cpFalso : (() => { throw new Error(`require ${m}`); })());
+    await run({ github, context: { repo: { owner: 'o', repo: 'r' }, payload: { pull_request: { number: 11, base: { ref: 'develop' } } } }, core, require: req },
+      { env: { HEAD_SHA: HEAD, RT_TOKEN: 'tok', GITHUB_WORKSPACE: '/ws' } });
+    return w;
+  };
+  const otro = [{ id: 1, body: `<!-- related-tests: ${'c'.repeat(40)} verde ejecutados=1 declarados=0 -->` }];
+  {
+    const w = await caso({ comentarios: otro });
+    const a = w.spawns[0]?.a ?? [];
+    ok(w.spawns.length === 1 && a[0] === '/ws/scripts/related-tests.mjs' && a.includes('--solo-heredar') && a[a.indexOf('--pr') + 1] === '11' && a[a.indexOf('--base') + 1] === 'develop'
+      && w.spawns[0].token === 'tok' && !w.warnings.length, '(rv-a) marcador de otro SHA ⇒ invoca `related-tests.mjs --solo-heredar --pr <n> --base <base>` con GH_TOKEN');
+    ok((await caso({ comentarios: [] })).spawns.length === 1, '(rv-a) sin comentario `related-tests` ⇒ invoca');
+  }
+  ok((await caso({ comentarios: [{ id: 1, body: `<!-- related-tests: ${HEAD} rojo ejecutados=1 declarados=0 -->` }] })).spawns.length === 0, '(rv-b) marcador ya del head ⇒ no invoca');
+  ok((await caso({ config: false, comentarios: otro })).spawns.length === 0, '(rv-c) sin config ⇒ no invoca');
+  ok((await caso({ local: 'd'.repeat(40), comentarios: otro })).spawns.length === 0, '(rv-b) árbol distinto del head revisado ⇒ no invoca');
+  {
+    const w1 = await caso({ comentarios: otro, status: 2 });
+    const w2 = await caso({ comentarios: otro, lanza: true });
+    ok(w1.warnings.length === 1 && w2.warnings.length === 1 && /se sigue/.test(w2.warnings[0]), '(rv-d) fallo del script ⇒ aviso y sigue (sin lanzar)');
+  }
+}
+
+// ── AP-165. Costura textual: el LGTM ya no se ata a tener marcador del head.
+{
+  const leer = (p) => readFileSync(p, 'utf8').replace(/\s+/g, ' ');
+  const PROHIBIDAS = [
+    ['vendored/docs-agents/reviewer.md', /`rojo`, marcador de otro SHA o sin comentario ⇒ el veredicto \*\*no puede ser `LGTM`\*\*/, '§ «Evidencia de verde»: otro SHA o sin comentario ⇒ no LGTM'],
+    ['vendored/docs-agents/reviewer.md', /`sin marcador` u `otro SHA <sha corto>`;/, '§ «Evidencia de verde»: hallazgo REVIEW por `sin marcador`/`otro SHA`'],
+    ['vendored/docs-agents/reviewer.md', /marcador `related-tests` del head válido/, 'cinturón NITS: «marcador del head válido»'],
+    ['vendored/docs-agents/creator.md', /Sin marcador del head en `verde`[^.]*el Reviewer no puede dar LGTM/, '(b′): «el Reviewer no puede dar LGTM»'],
+    ['vendored/docs-agents/creator.md', /sin marcador y el Reviewer pide la ejecución/, '«el Reviewer pide la ejecución»'],
+    ['vendored/CLAUDE.loop.md', /Sin marcador del head en `verde`[^.]*el Reviewer no da LGTM/, 'l. 63: «el Reviewer no da LGTM»'],
+    ['vendored/CLAUDE.loop.md', /needs its `verde` marker/, 'l. 181: «needs its `verde` marker»'],
+    ['vendored/docs-agents/protocol.md', /`rojo`, otro SHA o sin comentario ⇒ no LGTM/, 'fila del marcador: «otro SHA o sin comentario ⇒ no LGTM»'],
+    ['vendored/docs-agents/protocol.md', /exige este marcador del head válido/, 'fila del marcador: «el cap NITS exige este marcador del head válido»'],
+  ];
+  for (const [p, re, ancla] of PROHIBIDAS) ok(!re.test(leer(p)), `${p} (AP-165): no sobrevive la frase ${ancla}`);
+  const rv = leer('vendored/docs-agents/reviewer.md');
+  ok(rv.includes('tests relacionados sin marcador en el head (`sin marcador` | `otro SHA <sha corto>`): decide el CI') && /marcador de otro SHA, o sin comentario ⇒ \*\*no bloquea y no es hallazgo\*\*/.test(rv) && rv.includes('AP-165'),
+    'reviewer.md (AP-165): otro SHA o sin comentario no bloquea, con la línea informativa «decide el CI»');
+  ok(/`rojo` \*\*del head\*\* ⇒ el veredicto \*\*no puede ser `LGTM`\*\*/.test(rv), 'reviewer.md (AP-165): `rojo` del head sigue bloqueando');
+  for (const p of ['vendored/docs-agents/creator.md', 'vendored/CLAUDE.loop.md', 'vendored/docs-agents/protocol.md']) {
+    const x = leer(p);
+    ok(/decide el CI|CI decides/.test(x) && x.includes('AP-165'), `${p} (AP-165): otro SHA o ausente ⇒ decide el CI`);
+  }
 }
 
 for (const d of tmps) rmSync(d, { recursive: true, force: true });
