@@ -508,8 +508,9 @@ jobs:
       #  - el head real (`pulls.get`) es el resuelto al arrancar (`steps.head`,
       #    AP-162; antes, el del payload, que vetaba el cap con un payload viejo);
       #  - con `.claude/related-tests.json` en la base, el comentario
-      #    `related-tests` lleva ese head en `verde`, en `tiempo-agotado` sin
-      #    `diff-incompleto` o en `sin-config`;
+      #    `related-tests` no lleva ese head en `rojo` ni en `tiempo-agotado
+      #    diff-incompleto` (AP-165: un marcador ausente o de otro SHA no veta;
+      #    decide el CI, como en el LGTM del agente);
       #  - `hayCiRojo` es falso: copia LITERAL de la sección `copia-nitscap` de
       #    `vendored/scripts/ci-head.cjs` (aquí no hay `require` del módulo);
       #  - todo se pudo leer. Cualquier fallo ⇒ `ok=false` y sesión normal.
@@ -563,13 +564,13 @@ jobs:
                 const cs = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: n, per_page: 100 });
                 const rt = cs.find(c => String(c.body ?? '').trimStart().startsWith('<!-- related-tests'));
                 const m = MARCA_RE.exec(String(rt?.body ?? ''));
-                if (!m || m[1] !== head) return fija(false, `sin marcador related-tests del head ${head.slice(0, 12)}${m ? ` (es de ${m[1].slice(0, 12)})` : ''}`);
-                if (!(m[2] === 'verde' || m[2] === 'sin-config' || (m[2] === 'tiempo-agotado' && !m[6]))) return fija(false, `marcador related-tests del head en \`${m[2]}${m[6] || ''}\``);
+                // AP-165: solo veta un marcador DEL HEAD en `rojo` o en `tiempo-agotado diff-incompleto`.
+                if (m && m[1] === head && (m[2] === 'rojo' || (m[2] === 'tiempo-agotado' && m[6]))) return fija(false, `marcador related-tests del head en \`${m[2]}${m[6] || ''}\``);
               }
               const runs = await github.paginate(github.rest.checks.listForRef, { owner, repo, ref: head, per_page: 100 });
               const { data: comb } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: head, per_page: 100 });
               if (hayCiRojo(runs, comb.statuses)) return fija(false, `CI completado en rojo sobre el head ${head.slice(0, 12)}`);
-              return fija(true, `head ${head.slice(0, 12)}${conConfig ? ' con marcador related-tests válido' : ' (sin config related-tests)'} y sin CI en rojo`);
+              return fija(true, `head ${head.slice(0, 12)}${conConfig ? ' sin marcador related-tests que bloquee' : ' (sin config related-tests)'} y sin CI en rojo`);
             } catch (e) {
               return fija(false, `lectura fallida (${e.status || 'sin-status'} ${e.message})`);
             }
@@ -617,7 +618,8 @@ jobs:
               core.setOutput('skip', 'false'); return;
             }
             // AP-158: el LGTM determinista exige lo mismo que el del agente
-            // (marcador related-tests del head válido y ningún CI en rojo).
+            // (ningún marcador related-tests del head que bloquee, AP-165, y
+            // ningún CI en rojo).
             if (process.env.PRE_OK !== 'true') {
               core.notice('AP-158: cap NITS alcanzado sin LGTM determinista — ' + (process.env.PRE_MOTIVO || 'precondiciones no evaluadas') + '; sesión normal del Reviewer.');
               core.setOutput('skip', 'false'); return;
@@ -732,6 +734,57 @@ jobs:
       - name: Graft vendored (capa común servida desde el central — AP-009)
         if: steps.gate.outputs.run == 'true' && steps.nitscap.outputs.skip != 'true'
         uses: talfarouriarte-cloud/agent-pipeline/.github/actions/graft-vendored@main
+
+      # AP-165 (central#492): la herencia del marcador por diff inerte (AP-158)
+      # solo se intentaba en el post-step del Creator; un head que mueve otro
+      # actor (merge mecánico del Watchdog AP-130/AP-142, architect-resolve)
+      # dejaba el marcador atrás y costaba una ronda REVIEW de solo marcador.
+      # Aquí, con el head real (AP-162) ya en el árbol y el script injertado, si
+      # el repo tiene `.claude/related-tests.json` y el comentario
+      # `related-tests` no lleva el SHA del head, se invoca
+      # `scripts/related-tests.mjs --solo-heredar` como el post-step de
+      # `claude-code.yml` (`rt_herencia`): hereda si el diff es inerte y, si no,
+      # nada. NO ejecuta tests ni instala dependencias. Token del job: su PATCH
+      # no dispara workflows. Fail-open: cualquier fallo es `core.warning` y la
+      # sesión sigue. Banco: `scripts/check-related-tests.mjs` (costura rv-*).
+      - name: Marcador related-tests heredado antes de revisar (AP-165)
+        id: rt_herencia_rev
+        if: steps.gate.outputs.run == 'true' && steps.nitscap.outputs.skip != 'true'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          HEAD_SHA: ${{ steps.head.outputs.head }}
+          RT_TOKEN: ${{ github.token }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const fs = require('fs');
+            const cp = require('child_process');
+            const { owner, repo } = context.repo;
+            const n = context.payload.pull_request.number;
+            const base = context.payload.pull_request.base.ref;
+            const head = String(process.env.HEAD_SHA || '');
+            const WS = process.env.GITHUB_WORKSPACE || process.cwd();
+            try {
+              if (!fs.existsSync(`${WS}/.claude/related-tests.json`)) { core.info('AP-165: sin .claude/related-tests.json — nada.'); return; }
+              const SCRIPT = `${WS}/scripts/related-tests.mjs`;
+              if (!fs.existsSync(SCRIPT)) { core.warning('AP-165: scripts/related-tests.mjs no injertado — sin herencia.'); return; }
+              if (!/^[0-9a-f]{40}$/.test(head)) { core.warning(`AP-165: head resuelto no válido (${head || 'vacío'}) — sin herencia.`); return; }
+              const local = cp.execFileSync('git', ['rev-parse', 'HEAD'], { cwd: WS, encoding: 'utf8' }).trim();
+              if (local !== head) { core.warning(`AP-165: HEAD local ${local.slice(0, 12)} ≠ head revisado ${head.slice(0, 12)} — sin herencia.`); return; }
+              const cs = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: n, per_page: 100 });
+              const rt = cs.find(c => String(c.body ?? '').trimStart().startsWith('<!-- related-tests'));
+              if (rt && String(rt.body).includes(`<!-- related-tests: ${head} `)) { core.info('AP-165: el marcador ya es del head — nada.'); return; }
+              const r = cp.spawnSync('node', [SCRIPT, '--solo-heredar', '--pr', String(n), '--base', base], {
+                cwd: WS, encoding: 'utf8', timeout: 5 * 60 * 1000,
+                env: { ...process.env, GH_TOKEN: process.env.RT_TOKEN, GH_REPO: `${owner}/${repo}` },
+              });
+              core.info(`${r.stdout || ''}${r.stderr || ''}`.trim());
+              if (r.status !== 0) core.warning(`AP-165: related-tests --solo-heredar salió con ${r.status ?? r.signal ?? r.error?.message} — se sigue.`);
+              else if (/^<!-- related-tests: /m.test(r.stdout || '')) core.notice(`AP-165: marcador related-tests heredado en el head ${head.slice(0, 12)} antes de revisar (diff inerte).`);
+            } catch (e) {
+              core.warning(`AP-165: herencia del marcador no evaluable (${e.message}) — se sigue.`);
+            }
 
       # AP-085 (2026-09-08): hedge INERTE ante el fallo del instalador nativo de
       # Claude Code (upstream #1817). Si el instalador funciona, no hace nada; si
