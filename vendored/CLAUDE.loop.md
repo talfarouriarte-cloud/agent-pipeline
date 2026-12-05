@@ -58,9 +58,11 @@ comandos de typecheck/tests, zonas de rigor, ficheros congelados. -->
   `gh pr ready` y en cada turno que empuja commits sobre un PR
   `ready`, después del último push y siempre antes del comentario de
   cierre**, con la herramienta Bash y `timeout: 600000`. Con `rojo`,
-  corrige y vuelve a ejecutarlo antes de cerrar. Sin marcador del head
-  en `verde` (o en `tiempo-agotado` sin el sufijo `diff-incompleto`,
-  o en `sin-config`), el Reviewer no da LGTM. Sin `.claude/related-tests.json`
+  corrige y vuelve a ejecutarlo antes de cerrar. El marcador **del
+  head** bloquea el LGTM solo si está en `rojo` o en `tiempo-agotado`
+  con el sufijo `diff-incompleto` (`tiempo-agotado` sin el sufijo
+  `diff-incompleto` no bloquea); un marcador de otro SHA o ausente no
+  bloquea, y decide el CI (AP-165). Sin `.claude/related-tests.json`
   da `sin-config` y no ejecuta nada: entonces derivas tú el conjunto
   como antes (hermanos de cada fichero cambiado, `grep -rl` de cada
   símbolo exportado cambiado, la lista del issue) y la invocación
@@ -178,7 +180,9 @@ El objetivo es que las cadenas corran solas de spec a valor completo. Cada agent
 **Round order: fix → typecheck → commit → push → tests.** On a PR
 already `ready`, «tests» is `node scripts/related-tests.mjs` (Bash
 `timeout: 600000`) after the last push of the turn, before the closing
-comment (AP-148): the Reviewer needs its `verde` marker on the head. Never
+comment (AP-148): the Reviewer blocks LGTM on the head's marker only
+when it is `rojo` or `tiempo-agotado diff-incompleto`; a marker for
+another SHA, or none, does not block — CI decides (AP-165). Never
 verify before pushing: an unpushed tree dies with the session (finplan
 PR #1974, #2299, #2301 — work lost, AP-089). The `test-discipline`
 hook blocks test/bench runs on a published branch while there is
