@@ -4095,6 +4095,8 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 
 > **Enmienda (2026-12-01, AP-158, central#448).** §1 *Quién produce el marcador*: el script hereda el marcador de un SHA `S` ancestro del head, sin ejecutar nada, si el diff `S..HEAD` es inerte (selección vacía en todos los paquetes y sin configuración de los tests); lo republica con el SHA del head, el mismo resultado y las mismas cifras, y «heredado de `<S12>`: diff inerte». Con `--solo-heredar` solo intenta la herencia; el post-step «Marcador related-tests heredado por estado (AP-158)» de `claude-code.yml` lo invoca así tras un push de un PR `ready` sin marcador del head. (b′) del Creator sigue vigente. Ver AP-158.
 
+> **Enmienda (2026-12-05, AP-165, central#492).** §4 *Gate del Reviewer*: el marcador del head bloquea el LGTM solo si está en `rojo` o en `tiempo-agotado diff-incompleto`. Un marcador de otro SHA o ausente deja de ser gate del LGTM: no bloquea ni es hallazgo, el Reviewer lo deja en una línea informativa («decide el CI») y el gate es el CI (AP-139). (b′) del Creator sigue vigente. Ver AP-165.
+
 ## AP-149 — Gate 0 del Watchdog por ítem; la escalada del Creator ya no devuelve el PR a draft; el gate del Reviewer avisa en vez de callar; enmienda AP-047, AP-122 §2, AP-136 y AP-142 §3 (2026-11-10)
 
 **Contexto.** central#443 (origen asesoramiento#3758). Ruling corregido tras la crítica ronda 1, 2026-11-10, fuera de ciclo, posición 28, por delegación del propietario en el Architect del central; crítica ronda 2 en LGTM. En asesoramiento#3758 el Creator escaló dentro de un PR `ready`; AP-136 lo devolvió a draft; tras el ruling y el push nuevo, el post-step «re-review por estado» puso `needs-review` sobre el draft, el gate del Reviewer salió con `run=false` dejando la label puesta, y la cadena quedó 27 min parada sin ninguna label de parada (la detectó el propietario). El backstop del draft huérfano (AP-047) no lo recogió porque el Watchdog no evaluaba nada: su Gate 0 era global y, con la paralelización actual, siempre hay un run vivo (asesoramiento, 2026-11-10 08:03–12:21 UTC: 40 de 40 runs `success` del Watchdog salieron por el gate). La hipótesis de la propuesta (el backstop cede por marcadores de escalada del hilo) era falsa: no los lee.
@@ -4423,6 +4425,8 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 
 **Enmienda (2026-12-01, AP-162, central#487).** Decisión 4, precondición del cap: el head real de `nitscap_pre` se compara con el head resuelto al arrancar el job (output del step «Head real del PR (AP-162)»), no con el del payload del evento. Un payload viejo deja de vetar el cap; un head movido entre los dos steps lo sigue vetando. `nitscap` mide la vigencia del cap sobre ese mismo head. Ver AP-162.
 
+**Enmienda (2026-12-05, AP-165, central#492).** Decisión 3, quién intenta la herencia: además del post-step del Creator, el job `review` de `reviewer.yml` invoca `related-tests.mjs --solo-heredar` antes de la sesión del Reviewer, también cuando el head lo movió otro actor. Decisión 4, precondición del cap: el marcador veta el cap solo si es del head y está en `rojo` o en `tiempo-agotado diff-incompleto`; ausente o de otro SHA no veta. Ver AP-165.
+
 **Fecha.** 2026-12-01.
 
 ## AP-159 — Lint determinista del body del issue antes de la sesión del Critic (2026-12-01)
@@ -4592,3 +4596,29 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 **Criterio falsable (30 días, asesoramiento).** 0 resultados `merge-error` o `sin-conflicto` sobre un PR que GitHub da por `dirty` contra la base viva y cuyo conflicto es solo de ficheros de registro; 0 `pr-dirty-persistent` en PRs cuyo único conflicto era un CHANGELOG; pings de rebase al Creator por conflicto solo de registro: 0; banco verde.
 
 **Fecha.** 2026-12-04.
+
+## AP-165 — El Reviewer hereda el marcador `related-tests` antes de revisar, y un marcador atrasado o ausente deja de bloquear el LGTM: decide el CI; enmienda AP-148 y AP-158 (2026-12-05)
+
+**Contexto.** central#492, P0 fuera de ciclo aprobada por el propietario. Ruling de la revisión mensual del 2026-12-05, posición 44, corregido tras la ronda 1 de la crítica (LGTM en la ronda 2). Medida del Architect (comentarios de asesoramiento del 2026-12-04 08:00Z al 2026-12-05 05:30Z): 48 `REVIEW` y 58 `LGTM` en 41 PRs; 31 de los 48 `REVIEW` piden volver a ejecutar `scripts/related-tests.mjs` y en unos 20 es lo único que piden. Dos causas: (1) la herencia por diff inerte de AP-158 solo se intentaba en el post-step del Creator, y un head que mueve otro actor (merge mecánico del Watchdog, AP-130/AP-142; architect-resolve) no pasaba por ahí; (2) `reviewer.md` mandaba `REVIEW` con «marcador de otro SHA o sin comentario». El marcador es un adelanto del CI, y el CI corre igual tras el LGTM y es la puerta del merge (AP-139): bloquear por un marcador solo atrasado cuesta una ronda siempre; no bloquear la cuesta solo cuando el CI sale rojo (13–20 % de las ramas, medida del 2026-12-01).
+
+**Decisión.**
+1. **El job `review` hereda el marcador antes de la sesión** (`reviewer.yml`, step «Marcador related-tests heredado antes de revisar (AP-165)», tras «Graft vendored» y antes de «Run Reviewer», con el head real de AP-162 en el árbol). Si el repo tiene `.claude/related-tests.json` y el comentario `related-tests` no lleva el SHA del head, ejecuta `node scripts/related-tests.mjs --solo-heredar --pr <n> --base <rama base>` con el token del job y la forma de invocación del post-step de `claude-code.yml`. No ejecuta tests ni instala dependencias. Cualquier fallo ⇒ `core.warning` y la sesión sigue.
+2. **Mandato del Reviewer** (`reviewer.md` § «Evidencia de verde»): `verde` del head ⇒ nada; `rojo` del head ⇒ `REVIEW`; `tiempo-agotado` del head con ` diff-incompleto` ⇒ bloquea, sin él no (AP-154); **marcador de otro SHA o sin comentario ⇒ no bloquea y no es hallazgo**, con la línea informativa «tests relacionados sin marcador en el head (`sin marcador` | `otro SHA <sha corto>`): decide el CI», sin pedir al Creator que ejecute el script. El cotejo manual anterior a AP-154 no cambia.
+3. **Las demás frases vendorizadas** que ataban el LGTM a tener marcador del head se reescriben con la doctrina única («el marcador del head bloquea el LGTM solo si está en `rojo` o en `tiempo-agotado diff-incompleto`; otro SHA o ausente no bloquea, y decide el CI»): `creator.md` § (b′) y § «`related-tests` en cada turno que empuja», `CLAUDE.loop.md` (las dos, cada una en su idioma), la fila del marcador de `protocol.md` (columna de consumidores y frase del cap NITS) y el cinturón NITS de `reviewer.md`. (b′) sigue vigente: su falta ya no devuelve el PR, pero un rojo que el script habría visto vuelve por el CI con una ronda entera.
+4. **Precondición del cap NITS** (`nitscap_pre`): el marcador veta (`ok=false`) solo si es del head y está en `rojo` o en `tiempo-agotado diff-incompleto`. Ausente o de otro SHA ⇒ no veta. Head real, CI rojo y fallo de lectura no cambian.
+5. **Banco.** `scripts/check-related-tests.mjs`: costura del step nuevo (rv-a)–(rv-d) ejecutada con el cargador compartido, y costura textual con una expresión por cada frase retirada (nueve, en los cuatro ficheros) más la línea «decide el CI»; `scripts/check-nitscap.mjs`: ausente u otro SHA (también `rojo` de otro SHA) sin CI rojo ⇒ `ok=true`, ausente con CI rojo ⇒ `ok=false`, `rojo` y `tiempo-agotado diff-incompleto` del head ⇒ `ok=false`.
+
+**Decisiones del Creator declaradas.**
+- *Base del `--base`*: la del payload (`pull_request.base.ref`); el head es el resuelto por AP-162. Si el `HEAD` del árbol no es ese head, no se invoca (mismo cinturón que el post-step).
+- *Un `rojo` de otro SHA* no veta el cap: es «marcador de otro SHA», y el CI del head decide.
+- *Frase del cap NITS en `protocol.md`*: la nota no bloqueante de la crítica (ronda 2) la mete en el PR y en la costura.
+
+**Qué NO.** No se ejecutan tests en ningún post-step ni en el job del Reviewer. No cambia el script, `MARCA_RE` ni el gate de `epic-merge`. No se retira (b′). La otra mitad de #492 (regenerar el marcador tras un push con código) no se implementa: la cubre el punto 2. Labels nuevas: cero. Superficie `workflow_call` sin cambios.
+
+**Enmiendas.** A AP-148 §4 (el marcador atrasado o ausente deja de ser gate del LGTM; el gate es el CI) y a AP-158 decisiones 3 y 4 (quién intenta la herencia; precondición del cap).
+
+**Términos de AP-099.** (b) una sesión del Creator y una ronda del Reviewer por cada `REVIEW` de solo marcador (unos 20 al día con cuatro carriles). Par de calidad: fuga Reviewer → CI, que puede subir.
+
+**Criterio falsable (14 días desde el merge, asesoramiento).** 0 `REVIEW` cuyo único hallazgo sea el marcador; cociente `REVIEW`/`LGTM` ≤ 0,5 (base 0,83); ramas con CI de PR en rojo tras el reintento ≤ 20 % (misma medida del 2026-12-01). **Si el rojo supera el 20 %, se revierte el punto 2** y se conserva el 1. Banco verde.
+
+**Fecha.** 2026-12-05.
