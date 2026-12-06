@@ -132,6 +132,8 @@ on:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
+      ANTHROPIC_API_KEY:
+        required: false
       REVIEWER_GITHUB_TOKEN:
         required: true
 
@@ -361,9 +363,9 @@ jobs:
               const texto = [
                 `**Flota LLM caída.** Sesiones LLM del pipeline muertas al nacer (\`num_turns ≤ 1\`, coste 0, \`modelUsage\` vacío — leído del execution file de cada una, AP-040), umbral K=${K}:`,
                 ``, lista, ``,
-                `Firma típica de credencial/cuota de Claude caída (\`CLAUDE_CODE_OAUTH_TOKEN\` caducado o revocado, límite del plan agotado; el resolver usa otro modelo y otra cuota que Creator y Reviewer, AP-088). El detector determinista sigue verde, así que ningún otro belt lo ve; architect-resolve —el resolutor de todo \`stalled\`— puede ser una de las etapas muertas. Precedente: finplan PR #2085, ~61 h parado sin escalada (central#212).`,
+                `Firma típica de credencial/cuota de Claude caída (\`CLAUDE_CODE_OAUTH_TOKEN\` caducado o revocado, límite del plan agotado; con \`PIPELINE_CLAUDE_AUTH=api\`: \`ANTHROPIC_API_KEY\` inválida o saldo de la Console agotado; el resolver usa otro modelo y otra cuota que Creator y Reviewer, AP-088). El detector determinista sigue verde, así que ningún otro belt lo ve; architect-resolve —el resolutor de todo \`stalled\`— puede ser una de las etapas muertas. Precedente: finplan PR #2085, ~61 h parado sin escalada (central#212).`,
                 ``,
-                `**Qué comprobar.** El log del step \`Run …\` de cualquiera de los runs citados (error de auth / quota), el estado del plan y el secret \`CLAUDE_CODE_OAUTH_TOKEN\`. La racha se resetea sola con la primera sesión VIVA; cerrar este issue no la resetea, pero solo reabre con una muerte NUEVA (la más reciente de la racha debe tener ≤ ${FRESH_MIN} min): cerrarlo tras arreglar la causa es seguro.`,
+                `**Qué comprobar.** El log del step \`Run …\` de cualquiera de los runs citados (error de auth / quota), el estado del plan y el secret \`CLAUDE_CODE_OAUTH_TOKEN\` (en modo \`PIPELINE_CLAUDE_AUTH=api\`: el secret \`ANTHROPIC_API_KEY\` y el saldo de la Console). La racha se resetea sola con la primera sesión VIVA; cerrar este issue no la resetea, pero solo reabre con una muerte NUEVA (la más reciente de la racha debe tener ≤ ${FRESH_MIN} min): cerrarlo tras arreglar la causa es seguro.`,
               ].join('\n');
               let abiertas = [];
               try {
@@ -2625,7 +2627,11 @@ jobs:
           ANTHROPIC_API_KEY: ""
         with:
           path_to_bun_executable: ${{ steps.bun-npm.outputs.path }}
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Auth por switch `vars.PIPELINE_CLAUDE_AUTH` (default `max`): `api` ⇒ SOLO API key
+          # (secret ANTHROPIC_API_KEY); cualquier otro valor ⇒ SOLO OAuth Max. Nunca las dos:
+          # sin fallback; si falta la credencial del modo, la action falla en rojo.
+          anthropic_api_key: ${{ vars.PIPELINE_CLAUDE_AUTH == 'api' && secrets.ANTHROPIC_API_KEY || '' }}
+          claude_code_oauth_token: ${{ vars.PIPELINE_CLAUDE_AUTH != 'api' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           # allowed_bots (2026-07-11, repo de origen, incidente PR #1266): la
           # acción rechaza actores bot por defecto (su anti-loop). Los runs del
           # watchdog por workflow_run heredan el actor de la cadena
@@ -3117,9 +3123,9 @@ jobs:
               const texto = [
                 `**Flota LLM caída.** Sesiones LLM del pipeline muertas al nacer (\`num_turns ≤ 1\`, coste 0, \`modelUsage\` vacío — leído del execution file de cada una, AP-040), umbral K=${K}:`,
                 ``, lista, ``,
-                `Firma típica de credencial/cuota de Claude caída (\`CLAUDE_CODE_OAUTH_TOKEN\` caducado o revocado, límite del plan agotado; el resolver usa otro modelo y otra cuota que Creator y Reviewer, AP-088). El detector determinista sigue verde, así que ningún otro belt lo ve; architect-resolve —el resolutor de todo \`stalled\`— puede ser una de las etapas muertas. Precedente: finplan PR #2085, ~61 h parado sin escalada (central#212).`,
+                `Firma típica de credencial/cuota de Claude caída (\`CLAUDE_CODE_OAUTH_TOKEN\` caducado o revocado, límite del plan agotado; con \`PIPELINE_CLAUDE_AUTH=api\`: \`ANTHROPIC_API_KEY\` inválida o saldo de la Console agotado; el resolver usa otro modelo y otra cuota que Creator y Reviewer, AP-088). El detector determinista sigue verde, así que ningún otro belt lo ve; architect-resolve —el resolutor de todo \`stalled\`— puede ser una de las etapas muertas. Precedente: finplan PR #2085, ~61 h parado sin escalada (central#212).`,
                 ``,
-                `**Qué comprobar.** El log del step \`Run …\` de cualquiera de los runs citados (error de auth / quota), el estado del plan y el secret \`CLAUDE_CODE_OAUTH_TOKEN\`. La racha se resetea sola con la primera sesión VIVA; cerrar este issue no la resetea, pero solo reabre con una muerte NUEVA (la más reciente de la racha debe tener ≤ ${FRESH_MIN} min): cerrarlo tras arreglar la causa es seguro.`,
+                `**Qué comprobar.** El log del step \`Run …\` de cualquiera de los runs citados (error de auth / quota), el estado del plan y el secret \`CLAUDE_CODE_OAUTH_TOKEN\` (en modo \`PIPELINE_CLAUDE_AUTH=api\`: el secret \`ANTHROPIC_API_KEY\` y el saldo de la Console). La racha se resetea sola con la primera sesión VIVA; cerrar este issue no la resetea, pero solo reabre con una muerte NUEVA (la más reciente de la racha debe tener ≤ ${FRESH_MIN} min): cerrarlo tras arreglar la causa es seguro.`,
               ].join('\n');
               let abiertas = [];
               try {

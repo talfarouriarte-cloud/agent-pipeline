@@ -59,6 +59,8 @@ on:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
+      ANTHROPIC_API_KEY:
+        required: false
       REVIEWER_GITHUB_TOKEN:
         required: true
       WORKFLOWS_PUSH_TOKEN:
@@ -2106,6 +2108,10 @@ jobs:
         # el fallback transparente al Creator a cambio de garantía de
         # que ningún PR del Creator se factura sin avisar. El Reviewer
         # sigue conservando su fallback documentado por footer.
+        #
+        # Desde el switch PIPELINE_CLAUDE_AUTH la key puede usarse, pero solo
+        # por decisión explícita del propietario (`api`) y pasada por input:
+        # este env vacío sigue impidiendo que llegue por la puerta de atrás.
         env:
           ANTHROPIC_API_KEY: ""
           # Auto-partición (CLAUDE.md): los arms de hijos deben salir como
@@ -2137,7 +2143,11 @@ jobs:
         uses: anthropics/claude-code-action@8cf3482550831fb35a4fc3fbf7ca139cf8028b4c # v1.0.233
         with:
           path_to_bun_executable: ${{ steps.bun-npm.outputs.path }}
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Auth por switch `vars.PIPELINE_CLAUDE_AUTH` (default `max`): `api` ⇒ SOLO API key
+          # (secret ANTHROPIC_API_KEY); cualquier otro valor ⇒ SOLO OAuth Max. Nunca las dos:
+          # sin fallback; si falta la credencial del modo, la action falla en rojo.
+          anthropic_api_key: ${{ vars.PIPELINE_CLAUDE_AUTH == 'api' && secrets.ANTHROPIC_API_KEY || '' }}
+          claude_code_oauth_token: ${{ vars.PIPELINE_CLAUDE_AUTH != 'api' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           # AP-153: en un PR `ley:n1|n2` con la clave `ley`, el prompt del redactor
           # de ley (modo agent); vacío = modo tag del Creator, como siempre. Mismo
           # step (nombre e id) a propósito: `check_flight` reconoce la sesión viva

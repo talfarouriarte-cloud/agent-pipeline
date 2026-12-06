@@ -293,7 +293,7 @@ jobs:
                 ``,
                 `**Consecuencia mientras dure.** Todo ítem \`stalled\` cuyo único consumidor es architect-resolve espera a un resolutor que no llega.`,
                 ``,
-                `**Qué comprobar.** Actions → Watchdog → el último run en rojo → job \`architect\`: credencial/cuota de Claude (\`CLAUDE_CODE_OAUTH_TOKEN\`, sesión muerta al nacer — ver también la firma \`pipeline-fleet-down\`), instalador de Claude Code (AP-085), o el PAT (\`pipeline-credential-401\`).`,
+                `**Qué comprobar.** Actions → Watchdog → el último run en rojo → job \`architect\`: credencial/cuota de Claude (\`CLAUDE_CODE_OAUTH_TOKEN\`, o \`ANTHROPIC_API_KEY\` y saldo de la Console si \`PIPELINE_CLAUDE_AUTH=api\`; sesión muerta al nacer — ver también la firma \`pipeline-fleet-down\`), instalador de Claude Code (AP-085), o el PAT (\`pipeline-credential-401\`).`,
                 ``,
                 `**Cerrar este issue NO resetea la racha.** El único reset es una corrida \`success\` de la etapa architect. Solo reabre si el rojo más reciente de la etapa tiene menos de ${STALE_MIN} min: cerrarlo tras arreglar la causa no lo reabre sobre rojos viejos.`,
               ].join('\n'), MODE_STAGE,
