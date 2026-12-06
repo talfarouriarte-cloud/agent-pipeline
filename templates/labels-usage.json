@@ -110,6 +110,5 @@
     "suite-salud",
     "suite-limpieza",
     "eje:local"
-  ],
-  "test-api-credit.yml": []
+  ]
 }

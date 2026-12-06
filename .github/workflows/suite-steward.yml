@@ -68,6 +68,8 @@ on:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
+      ANTHROPIC_API_KEY:
+        required: false
       REVIEWER_GITHUB_TOKEN:
         required: true
 
@@ -276,7 +278,11 @@ jobs:
           ANTHROPIC_API_KEY: ""
         with:
           path_to_bun_executable: ${{ steps.bun-npm.outputs.path }}
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Auth por switch `vars.PIPELINE_CLAUDE_AUTH` (default `max`): `api` ⇒ SOLO API key
+          # (secret ANTHROPIC_API_KEY); cualquier otro valor ⇒ SOLO OAuth Max. Nunca las dos:
+          # sin fallback; si falta la credencial del modo, la action falla en rojo.
+          anthropic_api_key: ${{ vars.PIPELINE_CLAUDE_AUTH == 'api' && secrets.ANTHROPIC_API_KEY || '' }}
+          claude_code_oauth_token: ${{ vars.PIPELINE_CLAUDE_AUTH != 'api' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           allowed_bots: "claude,github-actions"
           # PAT: los issues salen con autoría del propietario (AP-140, riesgos).
           github_token: ${{ secrets.REVIEWER_GITHUB_TOKEN }}

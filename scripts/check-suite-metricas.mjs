@@ -264,7 +264,7 @@ if (wf) {
     steward_model: 'claude-opus-5-5', steward_fallback_model: 'claude-fable-5-1', max_turns: 80, modo: 'semanal',
     timeout_minutes: 60, timeout_minutes_inicial: 240,
   }, '(costura) inputs y defaults del ruling');
-  igual(Object.keys(wc.secrets || {}), ['CLAUDE_CODE_OAUTH_TOKEN', 'REVIEWER_GITHUB_TOKEN'], '(costura) secrets');
+  igual(Object.keys(wc.secrets || {}), ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'REVIEWER_GITHUB_TOKEN'], '(costura) secrets');
   const contrato = JSON.parse(readFileSync('templates/workflow-contracts.json', 'utf8'))['suite-steward.yml'];
   igual(wf.permissions, { contents: 'read', issues: 'write', actions: 'read', checks: 'read' }, '(costura) permisos del ruling');
   igual(contrato && contrato.permissions_required, wf.permissions, '(costura) permisos ≡ contrato AP-003');
