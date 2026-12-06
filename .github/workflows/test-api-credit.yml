@@ -1,0 +1,48 @@
+# Prueba puntual (2026-12-06): ¿el crédito mensual de API del plan Max cubre
+# Claude Code headless (claude-code-action y el CLI) llamado con una API key?
+# Solo manual. Ninguna credencial OAuth en este workflow. Borrar tras la prueba.
+name: test-api-credit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Vía 1 — claude-code-action con API key
+        id: action
+        continue-on-error: true
+        uses: anthropics/claude-code-action@8cf3482550831fb35a4fc3fbf7ca139cf8028b4c # v1.0.233
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ""
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: "Responde solo con la palabra OK."
+          claude_args: |
+            --model haiku
+            --max-turns 1
+
+      - name: Vía 2 — CLI de Claude Code con API key (control)
+        id: cli
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ""
+        run: |
+          # Versión fija (canal stable): la key está en el env de este step.
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
+          claude -p "Responde solo con la palabra OK." --model haiku --max-turns 1
+
+      - name: Resumen
+        if: always()
+        run: |
+          echo "### Prueba crédito API" >> "$GITHUB_STEP_SUMMARY"
+          echo "- claude-code-action: ${{ steps.action.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- CLI: ${{ steps.cli.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Si alguno falla, buscar 'Credit balance too low' en su log." >> "$GITHUB_STEP_SUMMARY"
