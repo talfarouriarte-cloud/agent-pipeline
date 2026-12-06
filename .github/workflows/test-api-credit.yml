@@ -25,7 +25,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           prompt: "Responde solo con la palabra OK."
           claude_args: |
-            --model haiku
+            --model claude-haiku-4-5
             --max-turns 1
 
       - name: Vía 2 — CLI de Claude Code con API key (control)
@@ -37,7 +37,7 @@ jobs:
         run: |
           # Versión fija (canal stable): la key está en el env de este step.
           npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
-          claude -p "Responde solo con la palabra OK." --model haiku --max-turns 1
+          claude -p "Responde solo con la palabra OK." --model claude-haiku-4-5 --max-turns 1
 
       - name: Resumen
         if: always()
