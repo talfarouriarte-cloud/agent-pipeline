@@ -14,6 +14,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Bun desde npm (AP-147)
+        id: bun-npm
+        continue-on-error: true
+        env:
+          BUN_VERSION: 1.3.14
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          for i in 1 2 3; do
+            if npm install -g --no-audit --no-fund "bun@$BUN_VERSION" \
+              && [ "$(bun --version 2>/dev/null)" = "$BUN_VERSION" ]; then
+              echo "path=$(command -v bun)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$i" -lt 3 ]; then sleep 10; fi
+          done
+          echo "path=" >> "$GITHUB_OUTPUT"
+          echo "::warning::Bun desde npm falló; la action usará setup-bun"
+
       - name: Vía 1 — claude-code-action con API key
         id: action
         continue-on-error: true
@@ -21,6 +39,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ""
         with:
+          path_to_bun_executable: ${{ steps.bun-npm.outputs.path }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           prompt: "Responde solo con la palabra OK."
