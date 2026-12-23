@@ -63,7 +63,7 @@
 # `doble-rebote.cjs` y el contexto del hunk cambió; el contenido del parche es
 # el mismo, re-anclado al árbol nuevo.
 #
-# verificado-contra: 547c0bd907f29b725e59e2d4365576b40f610991
+# verificado-contra: 0b72065aa39e35e73f135888b2c99d1fb5916781
 diff --git a/.github/workflows/self-watchdog.yml b/.github/workflows/self-watchdog.yml
 index f544fe5..d82933e 100644
 --- a/.github/workflows/self-watchdog.yml

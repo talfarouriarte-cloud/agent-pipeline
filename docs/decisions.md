@@ -2468,7 +2468,7 @@ Si algún item sale con ≥2, el humano lo verá pasar a `human-needed` en el pr
 
 **Falsable.** `check-patches` reporta el parche `ancla VIGENTE`. Al aplicar el humano el parche y desplegar, el siguiente tick superviviente del Watchdog sobre un `stalled` de auditoría/process-proposal huérfano deja rastro en su log, y ese rastro tiene DOS desenlaces posibles según el conteo de doble rebote del item (ambos falsan la ausencia actual): (a) con <2 `autonomous-decision`, la línea `#N: stalled re-derivado del estado (AP-038)` + la anomalía `stalled-autonomous-resolve` (el caso normal, hoy AUSENTE para esos items: es esa ausencia en los ≥12 runs de finplan#1810 lo que confirma que el gate de `:372` lo saltaba); (b) con ≥2 `autonomous-decision` HISTÓRICOS, la línea `#N: doble rebote (scan) ⇒ human-needed` (`watchdog.yml:381`) + la label `human-needed` — el efecto que la §Blast radius manda enumerar ANTES de aplicar. Cualquiera de las dos líneas, sobre un item que hoy no las tiene, confirma que el gate dejó de saltarlo. Discrimina esta corrección del belt retirado: no aparece marcador `stalled-rederivado-por-estado` alguno; el rescate lo firma el rastro de AP-038.
 
-<!-- ancla-espejo: AP-086-watchdog-stalled-rederive.patch = 547c0bd907f29b725e59e2d4365576b40f610991 -->
+<!-- ancla-espejo: AP-086-watchdog-stalled-rederive.patch = 0b72065aa39e35e73f135888b2c99d1fb5916781 -->
 
 ## AP-087 — Bump del pin de `anthropics/claude-code-action` a v1.0.233 (CLI 2.1.281) y paso de Creator y Reviewer a `claude-opus-5-5` en el mismo PR (2026-09-25)
 
