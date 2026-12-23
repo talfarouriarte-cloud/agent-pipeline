@@ -326,6 +326,20 @@ timestamps — `gh pr list --state merged` + fechas):
 - **SIN ningún merge intermedio** ⇒ thrash genuino: label `human-needed`
   y STOP — el sistema demostró que no avanza; ahí sí es estrictamente
   necesario el humano.
+**Quién hace la comprobación (AP-166, central#516):** el DETECTOR del
+workflow (`watchdog.yml`, step `scan`, módulo `doble-rebote.cjs`), en los
+dos caminos de `stalled` (evento y re-derivación por estado), ANTES de
+convocar a architect-resolve — no la sesión, que con el conteo de vida
+nunca llegaba a correr (asesoramiento#4988: 3 `human-needed` con merges
+verdes entre escaladas). Con 2+ `autonomous-decision`, `t0` es el más
+reciente entre el último `autonomous-decision` y el último
+`watchdog-circuit-breaker`; cuenta los PRs mergeados después de `t0` del
+ítem (rama `claude/issue-N-*` o `Closes #N`/`Refs #N` a inicio de línea;
+ítem PR: el N de su rama, o `Refs #<PR>`). ≥ 1 ⇒ te llega la anomalía
+`stalled-autonomous-resolve`: es convergencia, publica tu
+`autonomous-decision` y sigue. 0, o lectura de PRs fallida ⇒ el detector
+pone `human-needed` y no te convoca. Un cortacircuito anterior al último
+`autonomous-decision` ya está resuelto: no silencia el siguiente.
 Las métricas del Auditor (tasa de `autonomous-decision`, rondas,
 `rounds-cap-reached`) vigilan el agregado; el process-reviewer propone si
 el patrón por-épica degenera.
