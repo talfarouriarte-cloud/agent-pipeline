@@ -25,6 +25,12 @@
 // lo puede pushear un agente ni lo ejecuta un banco; aquí lo gatea el CI del
 // central (`scripts/check-cola-prioridad.mjs`). Zona de rigor `vendored/`:
 // todo diff despliega a los DOS consumidores en su siguiente run.
+//
+// AP-169 (central#505): dos motivos más para que un candidato no salga. El
+// filtro de candidatos (`sinDependenciasAbiertas`) salta también el ítem
+// encolado por un panel EN VUELO (`panel-en-vuelo`), y los cinco emisores de
+// `arm-de-cola` releen las labels del elegido justo antes de publicar
+// (`primerVigente`): sin `en-cola` o con `serial-activo`, pasan al siguiente.
 
 const { despojarCodigo } = require('./resolve-cross-issue-failsafe.cjs');
 
@@ -87,20 +93,20 @@ function ordenarCola(items, suspendidos) {
 // devuelto lleva `saltados` (la misma lista en todos) para que `describir`
 // los cite en el comentario de arm. Todos saltados ⇒ `[]` y la lista por
 // `warn` (único canal del módulo).
-async function ordenarConSuspension({ github, owner, repo, items, warn }) {
-  const filtro = await sinDependenciasAbiertas({ github, owner, repo, items, warn });
+async function ordenarConSuspension({ github, owner, repo, items, warn, ahora }) {
+  const filtro = await sinDependenciasAbiertas({ github, owner, repo, items, warn, ahora });
   const issues = filtro.items;
   const { saltados } = filtro;
   if (!issues.length && saltados.length && warn) {
-    warn(`cola: ${saltados.length} candidatos saltados — ${saltados.map((x) => (x.motivo === PAUSE_AGENTS
-      ? `#${x.number} (${PAUSE_AGENTS})`
-      : `#${x.number} (depende de ${x.dependeDe.map((n) => `#${n}`).join(', ')})`)).join(', ')}`);
+    warn(`cola: ${saltados.length} candidatos saltados — ${saltados.map((x) => `#${x.number} (${motivoSaltado(x, false)})`).join(', ')}`);
   }
   const suspendidos = new Set();
   for (const i of issues) {
     if (nombresLabels(i).includes(URGENTE)) continue;
     try {
-      const { data: cs } = await github.rest.issues.listComments({ owner, repo, issue_number: i.number, per_page: 100 });
+      let cs = filtro.comentarios && filtro.comentarios.get(i.number);
+      if (cs === null) throw new Error('lectura fallida');
+      if (cs === undefined) ({ data: cs } = await github.rest.issues.listComments({ owner, repo, issue_number: i.number, per_page: 100 }));
       if (esSuspendido(cs)) suspendidos.add(i.number);
     } catch (e) {
       if (warn) warn(`cola-prioridad: comentarios de #${i.number} ilegibles (${e.message}) — se ordena por sus labels.`);
@@ -303,22 +309,149 @@ async function dependenciasAbiertas({ github, owner, repo, issue, warn, cache })
 // abierta o la label `pause-agents` (la pausa por ítem es del humano; al
 // retirarla, la cola lo arma por su orden). `pausa-cola` NO se mira aquí: es
 // el interruptor GLOBAL y los puntos de cola lo leen antes de llegar al orden.
-async function sinDependenciasAbiertas({ github, owner, repo, items, warn }) {
+// AP-169: fuera también el encolado por un panel en vuelo cuyo `#P` (solo los
+// del marcador) sigue en vuelo (`panelesEnVuelo`). Este filtro lo usan
+// `ordenarConSuspension` (los cuatro puntos de cola y `liberarCola`) y
+// `cederEslabon` (sin suspensión espuria por una urgente que los pops saltarían).
+async function sinDependenciasAbiertas({ github, owner, repo, items, warn, ahora }) {
   const cache = new Map();
+  const cachePaneles = new Map();
+  const comentarios = new Map();
   const keep = [];
   const saltados = [];
   for (const i of (items || []).filter((x) => x && !x.pull_request)) {
     if (nombresLabels(i).includes(PAUSE_AGENTS)) { saltados.push({ number: i.number, motivo: PAUSE_AGENTS, dependeDe: [] }); continue; }
     const abiertas = await dependenciasAbiertas({ github, owner, repo, issue: i, warn, cache });
     if (abiertas.length) { saltados.push({ number: i.number, motivo: 'depende-de', dependeDe: abiertas }); continue; }
+    // Una sola lectura de comentarios por candidato, reusada por
+    // `ordenarConSuspension` (suspensión). Fallida ⇒ `null`: sin salto por
+    // panel y el aviso lo da el orden (el de siempre).
+    let cs = null;
+    try { cs = (await github.rest.issues.listComments({ owner, repo, issue_number: i.number, per_page: 100 })).data || []; }
+    catch (e) { cs = null; }
+    comentarios.set(i.number, cs);
+    const paneles = cs ? await panelesEnVuelo({ github, owner, repo, issue: i, comentarios: cs, warn, ahora, cache: cachePaneles }) : [];
+    if (paneles.length) { saltados.push({ number: i.number, motivo: PANEL_EN_VUELO, dependeDe: [], paneles }); continue; }
     keep.push(i);
   }
-  return { items: keep, saltados };
+  return { items: keep, saltados, comentarios };
 }
 
-const describirSaltados = (saltados) => (saltados || []).map((x) => (x.motivo === PAUSE_AGENTS
-  ? `#${x.number} (${PAUSE_AGENTS})`
-  : `#${x.number} (depende de ${x.dependeDe.map((n) => `#${n}`).join(', ')} abierto)`)).join(', ');
+function motivoSaltado(x, conAbierto = true) {
+  if (x.motivo === PAUSE_AGENTS) return PAUSE_AGENTS;
+  if (x.motivo === PANEL_EN_VUELO) return `panel en vuelo ${(x.paneles || []).map((n) => `#${n}`).join(', ')}`;
+  return `depende de ${x.dependeDe.map((n) => `#${n}`).join(', ')}${conAbierto ? ' abierto' : ''}`;
+}
+const describirSaltados = (saltados) => (saltados || []).map((x) => `#${x.number} (${motivoSaltado(x)})`).join(', ');
+
+// ── Panel en vuelo (AP-169, central#505; ruling mensual 2026-12-23, posición
+// 47, puntos 3 y 4). El guard de panel (`check_panel` de `claude-code.yml`),
+// cuando TODOS los paneles que bloquean son auditorías abiertas sin
+// `audit-verdict` y con menos de `PANEL_EN_VUELO_MAX_H`, no pone `stalled`:
+// deja el issue `en-cola` con un comentario que lleva un marcador por panel,
+// `<!-- panel-en-vuelo: #P -->`, en línea propia (la regex del step es copia de
+// esta: costura en `check-panel-al-encolar.mjs`). La cola SALTA el ítem
+// mientras ALGUNO de los `#P` del ÚLTIMO comentario de confianza con el marcador
+// siga abierto, sin `audit-verdict` y con menos de 6 h —solo esos: una auditoría
+// abierta después no lo retiene—. Con todos consumidos, cerrados o pasados de
+// 6 h sale como cualquier otro, y `check_panel` no lo re-evalúa (Exención 5,
+// AP-104). Lectura fallida de un `#P` (o de los comentarios del ítem) ⇒ no se
+// salta (fail-open hacia armar: el comportamiento de antes).
+const PANEL_EN_VUELO = 'panel-en-vuelo';
+const PANEL_EN_VUELO_MAX_H = 6;
+const PANEL_EN_VUELO_RE = /^[ \t]*<!--\s*panel-en-vuelo:\s*#?(\d+)\s*-->[ \t]*$/gm;
+const marcaPanelEnVuelo = (p) => `<!-- panel-en-vuelo: #${Number(p)} -->`;
+const AUDIT_VERDICT_RE = /<!--\s*audit-verdict:\s*(clean|findings)\s*-->/;
+
+// Los `#P` del último comentario de confianza con el marcador (sin duplicados),
+// menos los que un comentario de confianza POSTERIOR fuerza: `panel-ok` los
+// anula todos y `panel-consumido: #P` anula ese P (los forzados del guard de
+// panel, AP-018 §3/AP-019, que el aviso `panel-en-vuelo` ofrece); un
+// `arm-de-cola` posterior cierra el episodio (el ítem ya salió de la cola: un
+// re-encolado por la serie no vuelve a esperar a ese panel, AP-104). Fuera de
+// código: citar un marcador entre backticks no fuerza nada.
+const PANEL_OK_RE = /<!--\s*panel-ok\s*-->/;
+const PANEL_CONSUMIDO_RE = /<!--\s*panel-consumido:\s*#?(\d+)\s*-->/g;
+function panelesDeclarados(comentarios) {
+  let ultimo = [];
+  for (const c of comentarios || []) {
+    if (!c || !TRUSTED.has(c.author_association)) continue;
+    const txt = despojarCodigo(c.body);
+    const ns = [...txt.matchAll(PANEL_EN_VUELO_RE)].map((mt) => Number(mt[1])).filter((n) => n > 0);
+    if (ns.length) { ultimo = [...new Set(ns)]; continue; }
+    if (!ultimo.length) continue;
+    if (PANEL_OK_RE.test(txt) || ARM_DE_COLA_RE.test(txt)) { ultimo = []; continue; }
+    const consumidos = new Set([...txt.matchAll(PANEL_CONSUMIDO_RE)].map((mt) => Number(mt[1])));
+    if (consumidos.size) ultimo = ultimo.filter((n) => !consumidos.has(n));
+  }
+  return ultimo;
+}
+
+// ¿El panel #P sigue en vuelo? Abierto, creado hace menos de 6 h y sin
+// `audit-verdict` (misma regex que el guard de panel). Error ⇒ false.
+async function panelSigueEnVuelo({ github, owner, repo, panel, ahora, warn }) {
+  try {
+    const { data: p } = await github.rest.issues.get({ owner, repo, issue_number: Number(panel) });
+    if (!p || p.state !== 'open') return false;
+    const t = Date.parse(p.created_at || '');
+    if (!Number.isFinite(t) || ((ahora || Date.now()) - t) >= PANEL_EN_VUELO_MAX_H * 3600000) return false;
+    const cs = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: Number(panel), per_page: 100 });
+    return !(cs || []).some((c) => AUDIT_VERDICT_RE.test((c && c.body) || ''));
+  } catch (e) {
+    if (warn) warn(`cola-prioridad: panel #${panel} ilegible (${e.message}) — fail-open: no retiene.`);
+    return false;
+  }
+}
+
+// Los paneles del marcador que siguen en vuelo para `issue`. `comentarios`
+// opcional (si falta, se leen; lectura fallida ⇒ []). `cache`: Map panel→bool.
+async function panelesEnVuelo({ github, owner, repo, issue, comentarios, warn, ahora, cache }) {
+  let cs = comentarios;
+  if (!cs) {
+    try { cs = (await github.rest.issues.listComments({ owner, repo, issue_number: Number(issue.number), per_page: 100 })).data; }
+    catch (e) { if (warn) warn(`cola-prioridad: comentarios de #${issue.number} ilegibles (${e.message}) — sin salto por panel en vuelo.`); return []; }
+  }
+  const memo = cache || new Map();
+  const out = [];
+  for (const p of panelesDeclarados(cs)) {
+    if (!memo.has(p)) memo.set(p, await panelSigueEnVuelo({ github, owner, repo, panel: p, ahora, warn }));
+    if (memo.get(p)) out.push(p);
+  }
+  return out;
+}
+
+// ── Relectura del candidato antes de publicar el arm (AP-169, punto 2). La
+// lista de la cola es una foto: entre leerla y publicar el `arm-de-cola`, el
+// candidato pudo salir de la cola por otro camino (un arm con `serial-ok`, que
+// desde AP-169 retira `en-cola`; otro emisor). `primerVigente` relee con
+// `issues.get` cada candidato en orden y devuelve el primero que sigue `en-cola`
+// sin `serial-activo`; los demás se saltan. Relectura fallida ⇒ vale
+// (fail-open: el arm de antes). ⇒ { next, descartados: [{ number, motivo }] }.
+async function candidatoVigente({ github, owner, repo, numero, warn }) {
+  try {
+    const { data } = await github.rest.issues.get({ owner, repo, issue_number: Number(numero) });
+    const ls = nombresLabels(data);
+    if (data && data.state && data.state !== 'open') return { vigente: false, motivo: 'cerrado' };
+    if (!ls.includes(EN_COLA)) return { vigente: false, motivo: `sin \`${EN_COLA}\`` };
+    if (ls.includes('serial-activo')) return { vigente: false, motivo: 'con `serial-activo`' };
+    return { vigente: true, motivo: null };
+  } catch (e) {
+    if (warn) warn(`cola-prioridad: relectura de #${numero} fallida (${e.message}) — fail-open: se arma.`);
+    return { vigente: true, motivo: 'relectura fallida' };
+  }
+}
+
+async function primerVigente({ github, owner, repo, items, warn }) {
+  const descartados = [];
+  for (const i of items || []) {
+    if (!i) continue;
+    const v = await candidatoVigente({ github, owner, repo, numero: i.number, warn });
+    if (v.vigente) return { next: i, descartados };
+    descartados.push({ number: i.number, motivo: v.motivo });
+    if (warn) warn(`cola: #${i.number} ya no es candidato (${v.motivo}) — se salta y pasa al siguiente (AP-169).`);
+  }
+  return { next: null, descartados };
+}
 
 // Guard serial del Creator (ruling, pieza 3): un arm desde ISSUE cuyo body
 // declara una dependencia ABIERTA no arranca sesión; el issue queda `en-cola`
@@ -433,7 +566,9 @@ async function liberarCola({ github, owner, repo, armar, warn, ahora }) {
     && new Date(c.created_at).getTime() >= corte
     && ARM_MARKERS.some((mk) => (c.body || '').includes(`<!-- ${mk} -->`)));
   if (reciente) return { accion: 'no-op', motivo: `arm reciente de otro emisor (${reciente.html_url})` };
-  const next = (await ordenarConSuspension({ github, owner, repo, items: queued, warn }))[0];
+  const orden = await ordenarConSuspension({ github, owner, repo, items: queued, warn, ahora });
+  // AP-169: relectura de labels del candidato justo antes de publicar.
+  const { next } = await primerVigente({ github, owner, repo, items: orden, warn });
   if (!next) return { accion: 'no-op', motivo: 'cola sin issues' };
   await armar(next);
   return { accion: 'armado', numero: next.number, motivo: describir(next) };
@@ -456,4 +591,6 @@ module.exports = {
   PAUSE_AGENTS, DEPENDE_RE, RETENIDO_DEP_RE, marcaRetenidoDependencia, dependenciasDeclaradas,
   dependenciasAbiertas, sinDependenciasAbiertas, describirSaltados, retenerPorDependencia,
   SERIAL_OK, excluirSerialOk, titularesSerie,
+  PANEL_EN_VUELO, PANEL_EN_VUELO_MAX_H, PANEL_EN_VUELO_RE, AUDIT_VERDICT_RE, marcaPanelEnVuelo, panelesDeclarados,
+  panelSigueEnVuelo, panelesEnVuelo, candidatoVigente, primerVigente,
 };

@@ -1107,7 +1107,9 @@ jobs:
             // transitorio ACEPTADO: los encolados previos a este despliegue
             // entraron en cola sin el orden garantizado y salen exentos igual.
             const RE_ARM_COLA = /<!--\s*arm-de-cola\s*-->/;
-            const RE_ENCOLADO = /<!--\s*(?:serial-guard|depende-de-retenido(?::\s*#?\d+(?:\s*,\s*#?\d+)*)?|pausa-cola-retenido(?::\s*#?\d+)?)\s*-->/;
+            // AP-169: `panel-en-vuelo: #P` es también un encolado escrito por
+            // este guard (sale por la cola cuando su panel tiene veredicto).
+            const RE_ENCOLADO = /<!--\s*(?:serial-guard|depende-de-retenido(?::\s*#?\d+(?:\s*,\s*#?\d+)*)?|pausa-cola-retenido(?::\s*#?\d+)?|panel-en-vuelo:\s*#?\d+)\s*-->/;
             const trusted = issueComments.filter(c => TRUSTED.has(c.author_association));
             const encolados = trusted.filter(c => RE_ENCOLADO.test(c.body || '')).map(c => Date.parse(c.created_at || ''));
             const primerEncolado = encolados.length ? Math.min(...encolados) : NaN;
@@ -1171,6 +1173,47 @@ jobs:
             const cited = new Set([...body.matchAll(/#(\d+)/g)].map(m => Number(m[1])));
             const audits = open.filter(i => (i.labels || []).map(l => l.name).includes('auditoria'));
             if (audits.some(a => cited.has(a.number))) { core.setOutput('blocked', 'false'); return; }
+            // AP-169 (central#505, ruling mensual 2026-12-23, punto 3): PANEL EN
+            // VUELO ⇒ cola, no `stalled`. Si TODOS los paneles que bloquean son
+            // auditorías abiertas sin `audit-verdict` (las que tienen veredicto ya
+            // salieron arriba, AP-098) creadas hace menos de 6 h, el Auditor está
+            // trabajando: no hay nada que decidir, solo esperar. Antes se marcaba
+            // `stalled` + `panel-sin-consumir` y architect-resolve gastaba una
+            // sesión en «espera» y otra en re-armar (asesoramiento#4763, #4880,
+            // #4904, #5230, #5472). Ahora el issue queda `en-cola` con un marcador
+            // por panel, `<!-- panel-en-vuelo: #P -->` en línea propia (copia de
+            // `PANEL_EN_VUELO_RE` de `cola-prioridad.cjs`: costura en
+            // check-panel-al-encolar.mjs), sin `panel-sin-consumir`. La cola lo
+            // salta mientras alguno de esos `#P` siga en vuelo y lo arma cuando
+            // todos tengan veredicto (el barrido de cola al cierre del job del
+            // Auditor corre tras el post-step que materializa `audit-verdict`).
+            // Con cualquier otro panel (una `process-proposal`, una auditoría de
+            // 6 h o más) el bloqueo es el de siempre. Dedup por episodio: si el
+            // último `panel-en-vuelo` (posterior al último `arm-de-cola`) ya
+            // lista los mismos paneles, solo se re-asegura `en-cola`.
+            const PANEL_VUELO_MAX_MS = 6 * 60 * 60 * 1000;
+            const ahoraMs = Date.now();
+            const enVuelo = open.every(i => (i.labels || []).map(l => l.name).includes('auditoria')
+              && Number.isFinite(Date.parse(i.created_at || '')) && (ahoraMs - Date.parse(i.created_at)) < PANEL_VUELO_MAX_MS);
+            if (enVuelo) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: issue.number, labels: ['en-cola'] });
+              const RE_VUELO = /^[ \t]*<!--\s*panel-en-vuelo:\s*#?(\d+)\s*-->[ \t]*$/gm;
+              const clave = ns => [...new Set(ns)].sort((a, b) => a - b).join(',');
+              let previa = null;
+              for (const c of trusted) {
+                if (RE_ARM_COLA.test(c.body || '')) previa = null;
+                const ns = [...String(c.body || '').matchAll(RE_VUELO)].map(x => Number(x[1]));
+                if (ns.length) previa = clave(ns);
+              }
+              if (previa !== clave(open.map(i => i.number))) {
+                const lineas = open.map(i => `- #${i.number}: ${i.title}`).join('\n');
+                await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
+                  body: `**claude-code · guard de panel · panel en vuelo** (AP-169, central#505): el panel que bloquea es una auditoría EN CURSO, sin veredicto todavía:\n\n${lineas}\n\nNo hay nada que decidir: este arm NO arranca sesión y el issue queda \`en-cola\` (sin \`stalled\`). La cola lo salta mientras alguna de esas auditorías siga sin \`audit-verdict\` (y con menos de 6 h) y lo arma sola en cuanto tengan veredicto. Para forzar YA, el marcador \`panel-ok\` o \`panel-consumido: #N\` en un comentario de confianza (este comentario no los lleva: el guard los lee de cualquier comentario).\n\n${open.map(i => `<!-- panel-en-vuelo: #${i.number} -->`).join('\n')}` });
+              }
+              core.notice(`guard de panel: #${issue.number} en cola por panel en vuelo (${open.map(i => `#${i.number}`).join(', ')}), sin stalled (AP-169).`);
+              core.setOutput('blocked', 'true');
+              return;
+            }
             // BLOQUEO: panel sin consumir. AP-018 §1 (central#55): dedup por
             // marcador. El bloqueo se materializa UNA vez; el doble disparo
             // (issues+issue_comment del mismo arm) y los re-arms con el panel aún
@@ -1358,6 +1401,46 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const issue = context.payload.issue;
+            // ── Dedupe de arm por ítem (AP-169, central#505; ruling mensual
+            // 2026-12-23, posición 47, punto 1). Va PRIMERO: antes de la pausa,
+            // de `depende-de` y de la salida por `serial-ok`, porque `serial-ok`
+            // salta la serie de OTROS issues, nunca la del mismo. Si hay OTRO run
+            // de este workflow `in_progress`/`queued` cuyo ítem es este issue
+            // (identidad de `en-vuelo.cjs`, AP-149), con `run_id` MENOR y con su
+            // sesión aún posible (regla de vida de `check_flight`: fuera el run
+            // cuyo `Run Claude Code` ya está `completed` —`skipped` por un guard
+            // que lo encoló o retuvo, o sesión terminada— o con el job del
+            // Creator `skipped`), este arm es NO-OP con rastro
+            // (`<!-- arm-duplicado: #N -->`): sin `stalled`, sin cola, sin labels.
+            // Ganador = menor id (AP-033 Change B). `serial-activo` NO cuenta:
+            // el lock huérfano sigue en la liveness de AP-049, abajo. FAIL-OPEN:
+            // módulo ausente o API caída ⇒ guard de siempre. Los runs de este
+            // issue descartados por la regla de vida (`sinSesion`) tampoco son
+            // contendientes del cinturón mismo-issue de abajo (AP-033 Change B):
+            // si no, el re-arm legítimo cedería ante un run que un guard ya
+            // encoló o retuvo y que sigue `in_progress` por sus post-steps.
+            let runsSinSesion = new Set();
+            {
+              let EV = null;
+              for (const p of [`${process.env.GITHUB_WORKSPACE}/.cola-central/vendored/scripts/en-vuelo.cjs`, `${process.env.GITHUB_WORKSPACE}/scripts/en-vuelo.cjs`]) {
+                try { EV = require(p); break; } catch (e) { /* siguiente ubicación */ }
+              }
+              if (EV && EV.armDuplicado) {
+                try {
+                  const d = await EV.armDuplicado({ github, owner, repo, issue, runId: context.runId, workflow: context.workflow,
+                    trigger: context.payload.comment || null, warn: (m) => core.warning(m) });
+                  runsSinSesion = new Set(d.sinSesion || []);
+                  if (d.duplicado) {
+                    const url = d.url || `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${owner}/${repo}/actions/runs/${d.ganador}`;
+                    await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
+                      body: `**claude-code · arm duplicado** (AP-169, central#505): este issue ya tiene un run del Creator vivo, de id menor (ganador determinista, AP-033). Este arm (run \`${context.runId}\`) NO arranca sesión: no pone \`stalled\`, no encola y no toca labels; \`serial-ok\` no lo salta (salta la serie de OTROS issues, nunca la del mismo).\n\nRun vivo: [${d.ganador}](${url}).\n\n<!-- arm-duplicado: #${issue.number} -->` });
+                    core.setOutput('blocked', 'true');
+                    core.warning(`arm duplicado: run ${context.runId} sobre #${issue.number} cede ante ${d.ganador} (${d.motivo}).`);
+                    return;
+                  }
+                } catch (e) { core.warning(`arm duplicado: la comprobación falló (${e.message}); fail-open, guard de siempre.`); }
+              }
+            }
             // ── Pausa de cola (central#314, ruling mensual 2026-10-05, punto 4).
             // Mientras exista un issue ABIERTO con `pausa-cola`, un arm desde
             // ISSUE (manual, de cola, re-arm del Watchdog o de architect-resolve,
@@ -1450,7 +1533,13 @@ jobs:
               }
             }
             if ((issue.labels || []).some(l => l.name === 'serial-ok')) {
-              core.notice('serial-ok presente: guard serial omitido.');
+              // AP-169 (punto 2): salida ATÓMICA de la cola. El arm que pasa por
+              // `serial-ok` retira `en-cola` en este mismo step; si no, la cola
+              // sacaría después un issue que ya está armado (asesoramiento#4750:
+              // dos Creators en la misma rama a 23 s). Los emisores de
+              // `arm-de-cola` releen además las labels antes de publicar.
+              await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: 'en-cola' }).catch(() => {});
+              core.notice('serial-ok presente: guard serial omitido (en-cola retirada si la tenía, AP-169).');
               core.setOutput('blocked', 'false');
               return;
             }
@@ -1602,7 +1691,8 @@ jobs:
             // runs viene rancia por el retardo). Ganador determinista = menor id.
             const contenders = runs
               .filter(r => r.name === context.workflow
-                && (r.display_title === issue.title || (r.head_branch || '').startsWith(sameIssuePrefix)))
+                && (r.display_title === issue.title || (r.head_branch || '').startsWith(sameIssuePrefix))
+                && !runsSinSesion.has(r.id))   // AP-169: regla de vida (sin sesión posible ⇒ no compite)
               .map(r => r.id);
             if (!contenders.includes(context.runId)) contenders.push(context.runId);
             const winner = Math.min(...contenders);
@@ -3511,9 +3601,14 @@ jobs:
                 const { data: queued } = await github.rest.issues.listForRepo({
                   owner, repo, state: 'open', labels: 'en-cola', sort: 'created', direction: 'asc', per_page: 100 });
                 // central#313: urgente → eslabón suspendido → alta → normal.
-                const next = (COLA
+                const orden = COLA
                   ? await COLA.ordenarConSuspension({ github, owner, repo, items: queued, warn: (m) => core.warning(m) })
-                  : queued.filter(i => !i.pull_request))[0];
+                  : queued.filter(i => !i.pull_request);
+                // AP-169: relectura de labels del candidato antes de publicar
+                // (sin `en-cola` o con `serial-activo` ⇒ el siguiente).
+                const next = (COLA && COLA.primerVigente)
+                  ? (await COLA.primerVigente({ github, owner, repo, items: orden, warn: (m) => core.warning(m) })).next
+                  : orden[0];
                 // Diagnóstico de la lectura (AP-062, espejo del de armQueue):
                 // sin él, un pop que no arma no distingue «la lista volvió
                 // VACÍA» (ventana de escritura de la label) de «volvió con el
@@ -4881,9 +4976,16 @@ jobs:
                 return;
               }
               // central#313: la cabeza por prioridad (espejo de popQueue/armQueue).
-              const next = (COLA
+              // AP-169: el barrido corre también al cierre del job del Auditor,
+              // DESPUÉS del post-step que materializa `audit-verdict`: es el pop
+              // que libera los ítems `en-cola` por `panel-en-vuelo` de ese panel.
+              const orden = COLA
                 ? await COLA.ordenarConSuspension({ github, owner, repo, items: queued, warn: (m) => core.warning(m) })
-                : queued.filter(i => !i.pull_request))[0];
+                : queued.filter(i => !i.pull_request);
+              // AP-169: relectura de labels del candidato antes de publicar.
+              const next = (COLA && COLA.primerVigente)
+                ? (await COLA.primerVigente({ github, owner, repo, items: orden, warn: (m) => core.warning(m) })).next
+                : orden[0];
               if (!next) return;
               const { data: prs } = await github.rest.pulls.list({ owner, repo, state: 'open', per_page: 100 });
               // AP-143: los PRs de issues `serial-ok` no son titulares; sin

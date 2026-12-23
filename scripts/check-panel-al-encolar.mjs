@@ -54,15 +54,19 @@ let COLA = null;
 for (const f of ['vendored/scripts/cola-prioridad.cjs', 'scripts/cola-prioridad.cjs']) {
   if (existsSync(f)) { COLA = require(resolve(f)); break; }
 }
-const reqInyectado = p => (String(p).endsWith('cola-prioridad.cjs') && COLA ? COLA : require(p));
+// AP-169: también `en-vuelo.cjs` (dedupe de arm del guard serial) resuelve al FUENTE.
+const EV = existsSync('vendored/scripts/en-vuelo.cjs') ? require(resolve('vendored/scripts/en-vuelo.cjs')) : null;
+const reqInyectado = p => (String(p).endsWith('cola-prioridad.cjs') && COLA ? COLA : (String(p).endsWith('en-vuelo.cjs') && EV ? EV : require(p)));
 
 // ── Doble de la API, con estado ─────────────────────────────────────────────
 let reloj = Date.parse('2026-10-05T20:00:00Z');
 const tic = () => new Date(reloj += 60 * 1000).toISOString();
 function mundo() {
   const st = new Map();
-  const W = { st, prs: [], runs: [] };
-  W.issue = (number, labels = [], body = '') => { st.set(number, { number, title: `Issue ${number}`, body, state: 'open', labels: [...labels], comments: [], created_at: tic() }); return number; };
+  const W = { st, prs: [], runs: [], jobs: {} };
+  // `created_at` explícito (AP-169): una auditoría «en vuelo» se crea en horas
+  // de reloj REAL (el guard compara con `Date.now()`); por defecto, el reloj del banco.
+  W.issue = (number, labels = [], body = '', created_at = null) => { st.set(number, { number, title: `Issue ${number}`, body, state: 'open', labels: [...labels], comments: [], created_at: created_at || tic() }); return number; };
   W.coment = (n, body, author_association = 'OWNER') => { st.get(n).comments.push({ body, author_association, created_at: tic() }); };
   W.github = {
     paginate: async (fn, p) => (await fn(p)).data,
@@ -70,9 +74,11 @@ function mundo() {
       pulls: { list: async () => ({ data: W.prs.map(p => ({ ...p })) }) },
       actions: {
         listWorkflowRunsForRepo: async ({ status }) => ({ data: { workflow_runs: W.runs.filter(r => r.status === status) } }),
-        listJobsForWorkflowRun: async () => ({ data: { jobs: [] } }),
+        listJobsForWorkflowRun: async ({ run_id }) => ({ data: { jobs: W.jobs[run_id] || [] } }),
       },
       issues: {
+        get: async ({ issue_number }) => { const i = st.get(issue_number); if (!i) { const e = new Error('Not Found'); e.status = 404; throw e; }
+          return { data: { number: i.number, title: i.title, state: i.state, created_at: i.created_at, labels: i.labels.map(name => ({ name })) } }; },
         listForRepo: async ({ state, labels }) => ({ data: [...st.values()]
           .filter(i => (!state || i.state === state) && (!labels || i.labels.includes(labels)))
           .map(i => ({ number: i.number, title: i.title, state: i.state, created_at: i.created_at, labels: i.labels.map(name => ({ name })) })) }),
@@ -90,11 +96,11 @@ function mundo() {
 const ocupar = W => { W.prs = [{ number: 900, head: { ref: 'claude/issue-50-x' } }]; };
 const liberar = W => { W.prs = []; };
 // Arm real: comentario de arm en el issue + `check_panel` → (`check_serial`).
-async function armar(W, n, armBody) {
+async function armar(W, n, armBody, runId = 700 + n) {
   W.coment(n, armBody);
   const i = W.st.get(n);
   const issue = { number: n, title: i.title, body: i.body, created_at: i.created_at, labels: i.labels.map(name => ({ name })) };
-  const context = { repo: { owner: 'o', repo: 'r' }, runId: 700 + n, workflow: 'Claude Code', eventName: 'issue_comment',
+  const context = { repo: { owner: 'o', repo: 'r' }, runId, workflow: 'Claude Code', eventName: 'issue_comment',
     payload: { issue, comment: { body: armBody, created_at: new Date(reloj).toISOString() } } };
   const r = { panel: {}, serial: null };
   const core = o => ({ setOutput: (k, v) => { o[k] = String(v); }, notice() {}, info() {}, warning() {}, setFailed: m => { throw new Error(m); } });
@@ -222,8 +228,94 @@ async function salidoDeCola() {
   caso('borde: encolado por `pausa-cola-retenido` + `arm-de-cola` posterior ⇒ exento', r.panel.blocked === 'false');
 }
 
+// ══ AP-169 (central#505): panel EN VUELO ⇒ cola, no `stalled` ══════════════
+const haceMin = min => new Date(Date.now() - min * 60000).toISOString();
+const vuelos = (W, n) => W.st.get(n).comments.filter(c => /^<!-- panel-en-vuelo: #\d+ -->$/m.test(c.body));
+// (g) `epica` armada con una auditoría de 20 min sin veredicto ⇒ `en-cola` + `panel-en-vuelo`, sin `stalled`
+{
+  const W = mundo();
+  W.issue(30, ['auditoria'], '', haceMin(20));
+  const E = W.issue(20, ['epica'], '<!-- epic-audit: x -->');
+  const r = await armar(W, E, ARM);
+  caso('AP-169 (g) auditoría de 20 min sin veredicto ⇒ el arm no arranca sesión', r.panel.blocked === 'true' && r.serial === null);
+  caso('AP-169 (g) …`en-cola`, SIN `stalled` y SIN `panel-sin-consumir`', lbl(W, E).includes('en-cola') && !lbl(W, E).includes('stalled') && !tiene(W, E, '<!-- panel-sin-consumir -->'));
+  caso('AP-169 (g) …un comentario con `<!-- panel-en-vuelo: #30 -->` en línea propia', vuelos(W, E).length === 1 && /^<!-- panel-en-vuelo: #30 -->$/m.test(vuelos(W, E)[0].body));
+  caso('AP-169 (g) …el comentario NO lleva los marcadores `panel-ok`/`panel-consumido` (no fuerza nada)',
+    !/<!--\s*panel-ok\s*-->/.test(vuelos(W, E)[0].body) && !/<!--\s*panel-consumido/.test(vuelos(W, E)[0].body));
+  caso('AP-169 costura: el marcador que escribe el guard lo lee `panelesDeclarados` del módulo', !!COLA && COLA.panelesDeclarados(W.st.get(E).comments).join() === '30');
+  // Doble disparo del mismo arm (issues + issue_comment) ⇒ un solo comentario.
+  const r2 = await armar(W, E, ARM);
+  caso('AP-169 (g) …segundo arm del mismo episodio ⇒ sigue en cola, sin segundo comentario', r2.panel.blocked === 'true' && vuelos(W, E).length === 1);
+  // Dos auditorías en vuelo ⇒ una línea por panel.
+  const W2 = mundo();
+  W2.issue(30, ['auditoria'], '', haceMin(20));
+  W2.issue(31, ['auditoria'], '', haceMin(5));
+  const E2 = W2.issue(20, ['epica'], '<!-- epic-audit: x -->');
+  await armar(W2, E2, ARM);
+  caso('AP-169 (g) …dos auditorías en vuelo ⇒ un marcador por panel', !!COLA && COLA.panelesDeclarados(W2.st.get(E2).comments).join() === '30,31');
+  // Salida: con veredicto en #30, el pop lo arma y `check_panel` no lo re-evalúa (Exención 5).
+  W.coment(30, 'Informe final.\n\n<!-- audit-verdict: clean -->');
+  W.issue(34, ['auditoria'], '', haceMin(1));   // otra auditoría recién abierta
+  const r3 = await pop(W, E);
+  caso('AP-169 (g) …salida por `arm-de-cola` con OTRA auditoría recién abierta ⇒ arma (AP-104 intacto)', r3.panel.blocked === 'false' && r3.armado);
+  // Re-arm posterior (Creator muerto): `panel-en-vuelo` cuenta como encolado ⇒ exento.
+  W.st.get(E).labels = W.st.get(E).labels.filter(l => l !== 'serial-activo');
+  const r4 = await armar(W, E, '@claude re-arm del Watchdog.\n\n<!-- watchdog-rearm -->');
+  caso('AP-169 (g) …`watchdog-rearm` tras la salida de cola hereda la exención (encolado `panel-en-vuelo`)', r4.panel.blocked === 'false');
+}
+// (h) lo mismo con una `process-proposal` local abierta ⇒ `stalled` + `panel-sin-consumir`, como hoy
+{
+  const W = mundo();
+  W.issue(30, ['auditoria'], '', haceMin(20));
+  W.issue(31, ['process-proposal'], '', haceMin(20));
+  const E = W.issue(20, ['epica'], '<!-- epic-audit: x -->');
+  const r = await armar(W, E, ARM);
+  caso('AP-169 (h) auditoría en vuelo + `process-proposal` abierta ⇒ `stalled` + `panel-sin-consumir`, sin `en-cola`',
+    r.panel.blocked === 'true' && lbl(W, E).includes('stalled') && tiene(W, E, '<!-- panel-sin-consumir -->') && !lbl(W, E).includes('en-cola') && vuelos(W, E).length === 0);
+}
+// (i) auditoría de 7 h sin veredicto ⇒ como hoy
+{
+  const W = mundo();
+  W.issue(30, ['auditoria'], '', haceMin(7 * 60));
+  const E = W.issue(20, ['epica'], '<!-- epic-audit: x -->');
+  const r = await armar(W, E, ARM);
+  caso('AP-169 (i) auditoría de 7 h sin veredicto ⇒ `stalled` + `panel-sin-consumir`, como hoy',
+    r.panel.blocked === 'true' && lbl(W, E).includes('stalled') && tiene(W, E, '<!-- panel-sin-consumir -->') && !lbl(W, E).includes('en-cola'));
+}
+// (e) N con un `panel-sin-consumir` antiguo, re-arm bloqueado sin comentario nuevo, y re-arm con `panel-ok` a los 60 s ⇒ pasa
+// (o) run 100 `in_progress` con `Run Claude Code` `skipped` (lo paró `check_panel`) y re-arm 101 con `panel-ok` ⇒ pasa
+{
+  const W = mundo();
+  W.issue(30, ['process-proposal']);
+  const E = W.issue(20, ['epica'], '<!-- epic-audit: x -->');
+  W.coment(E, '**claude-code · guard de panel**: … opciones…\n\n<!-- panel-sin-consumir -->');
+  W.st.get(E).labels.push('stalled');
+  const titulo = W.st.get(E).title;
+  const ahora = new Date().toISOString();
+  W.runs = [{ id: 100, name: 'Claude Code', status: 'in_progress', event: 'issue_comment', display_title: titulo, head_branch: 'main', created_at: ahora },
+    { id: 101, name: 'Claude Code', status: 'in_progress', event: 'issue_comment', display_title: titulo, head_branch: 'main', created_at: ahora }];
+  W.jobs[100] = [{ name: 'claude', status: 'in_progress', conclusion: null, steps: [
+    { name: 'Check panel consumed (issues only)', status: 'completed', conclusion: 'success' },
+    { name: 'Run Claude Code', status: 'completed', conclusion: 'skipped' }] }];
+  const r = await armar(W, E, '@claude re-arm tras consumir el panel.\n\n<!-- panel-ok -->', 101);
+  caso('AP-169 (e)/(o) re-arm con `panel-ok` con el run 100 retenido aún `in_progress` (`Run Claude Code` `skipped`) ⇒ pasa, no es `arm-duplicado`',
+    r.panel.blocked === 'false' && r.armado && !tiene(W, E, '<!-- arm-duplicado: #20 -->'));
+  // Contraste: el mismo run 100 con la sesión EN CURSO ⇒ sí es duplicado.
+  W.jobs[100] = [{ name: 'claude', status: 'in_progress', conclusion: null, steps: [{ name: 'Run Claude Code', status: 'in_progress', conclusion: null }] }];
+  W.st.get(E).labels = W.st.get(E).labels.filter(l => l !== 'serial-activo');
+  const r2 = await armar(W, E, '@claude otra vez.\n\n<!-- panel-ok -->', 101);
+  caso('AP-169 (e) contraste: run 100 con sesión en curso ⇒ el 101 es `arm-duplicado` sin labels nuevas',
+    r2.serial && r2.serial.blocked === 'true' && tiene(W, E, '<!-- arm-duplicado: #20 -->') && !lbl(W, E).includes('serial-activo') && !lbl(W, E).includes('en-cola'));
+}
+// Costura: la regex en línea de `check_panel` es copia de la del módulo.
+{
+  const src = panelStep.with.script;
+  const mm = src.match(/const RE_VUELO = (\/.*\/gm);/);
+  caso('AP-169 costura: `RE_VUELO` de `check_panel` idéntica a `PANEL_EN_VUELO_RE` del módulo', !!mm && !!COLA && mm[1] === String(COLA.PANEL_EN_VUELO_RE));
+}
+
 if (fallos.length) {
   console.error(`CHECK-PANEL-AL-ENCOLAR ROJO (${fallos.length}):\n${fallos.map(f => `  - ${f}`).join('\n')}`);
   process.exit(1);
 }
-console.log('check-panel-al-encolar verde: (a) panel al encolar bloquea sin encolar, (b) la salida de cola arma, (c) serie libre como hoy, (d) re-arms heredan la exención; bordes cerrados.');
+console.log('check-panel-al-encolar verde: (a) panel al encolar bloquea sin encolar, (b) la salida de cola arma, (c) serie libre como hoy, (d) re-arms heredan la exención; bordes cerrados; AP-169 (e)(g)(h)(i)(o) panel en vuelo y dedupe.');

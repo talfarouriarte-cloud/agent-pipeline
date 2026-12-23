@@ -1782,6 +1782,7 @@ jobs:
               } catch (e) { core.warning(`barrido de liberación falló (${e.message}); sigue el detector de siempre.`); }
             }
             const depCache = new Map();  // AP-126: cada #N se lee una vez por tick
+            const panelCache = new Map();  // AP-169: cada panel #P se lee una vez por tick
             for (const issue of issues) {
               if (issue.pull_request) continue;        // solo issues puros
               if (EV.items.has(issue.number)) continue;   // AP-149: Gate 0 por ítem
@@ -1941,6 +1942,19 @@ jobs:
                     issue, warn: (m) => core.warning(m), cache: depCache });
                   if (depAbiertas.length) {
                     core.notice(`#${issue.number}: en-cola, espera legítima por depende-de ${depAbiertas.map(n => `#${n}`).join(', ')} abierto — sin sospecha ni cola-huerfana.`);
+                    continue;
+                  }
+                }
+                // AP-169 (central#505): el ítem encolado por un panel EN VUELO
+                // (`panel-en-vuelo: #P`, guard de panel) también espera
+                // legítimamente con la serie libre — el pop lo salta mientras su
+                // auditoría siga sin veredicto —: ni sospecha ni `cola-huerfana`.
+                // Lectura fallida ⇒ no retiene (fail-open del módulo) ⇒ detector.
+                if (!ownOrphanPR && COLA && COLA.panelesEnVuelo) {
+                  const pv = await COLA.panelesEnVuelo({ github, owner: O.owner, repo: O.repo,
+                    issue, comentarios: comments, warn: (m) => core.warning(m), cache: panelCache });
+                  if (pv.length) {
+                    core.notice(`#${issue.number}: en-cola, espera legítima por panel en vuelo ${pv.map(n => `#${n}`).join(', ')} (sin audit-verdict) — sin sospecha ni cola-huerfana.`);
                     continue;
                   }
                 }

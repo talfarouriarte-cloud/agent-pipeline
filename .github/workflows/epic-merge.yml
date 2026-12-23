@@ -250,7 +250,12 @@ jobs:
                 }
                 const { data: queued } = await github.rest.issues.listForRepo({
                   owner, repo, state: 'open', labels: 'en-cola', sort: 'created', direction: 'asc', per_page: 100 });
-                const next = (await ordenCola(queued))[0];
+                // AP-169: relectura de labels del candidato antes de publicar
+                // (sin `en-cola` o con `serial-activo` ⇒ el siguiente).
+                const orden = await ordenCola(queued);
+                const next = (COLA && COLA.primerVigente)
+                  ? (await COLA.primerVigente({ github, owner, repo, items: orden, warn: (m) => core.warning(m) })).next
+                  : orden[0];
                 // Diagnóstico de la lectura (AP-062): sin él, un pop que no
                 // arma no distingue «la lista volvió VACÍA» (ventana de
                 // escritura de la label) de «volvió con el ítem y lo filtró
