@@ -26,6 +26,8 @@
 // `verificacion`, si no `completa`) y su costura con el prompt de «Run critic».
 // AP-150 (central#471): casos (k)–(m) de la puerta de ley sobre el gate real
 // (retención, orden tras la crítica, fallo de lectura ⇒ arma, `critica-na`).
+// AP-173 (central#525): casos (a)–(d) de la label `talla:xl` sobre el post-step
+// real (XL ⇒ la pone; L ⇒ no; eslabón cubierto XL de una épica L; ronda que baja).
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
 import { readFileSync, existsSync } from 'fs';
 import { resolve } from 'path';
@@ -485,6 +487,36 @@ const sinDueno = (pend, { origen = 'manual', ronda = 1, caso = 'lgtm', hallazgos
   // costura: el step del Watchdog carga el módulo y usa las dos funciones.
   check(/scripts\/critica\.cjs/.test(reemSrc) && /C\.reemisionTrasAcuse\(/.test(reemSrc) && /C\.textoReemision\(/.test(reemSrc), 'costura: el step de re-emisión carga critica.cjs y usa reemisionTrasAcuse y textoReemision');
   check(/C\.pendientesSinAcuse\(/.test(postSrc) && /C\.textoSinDueno\(/.test(postSrc), 'costura: el post-step de critic.yml usa pendientesSinAcuse y textoSinDueno');
+}
+
+// AP-173 (central#525): talla pre XL ⇒ label `talla:xl` (post-step real).
+{
+  const T = (n, t) => `#${n} · ${t} <!-- talla-pre: ${t} --> · 2·2·2·2·2 = 10 — razón con \`código\``;
+  // (a) LGTM con talla pre XL ⇒ el plan incluye talla:xl y el post-step la pone.
+  const va = { veredicto: 'lgtm', cubre: [], comentario: com(`**Crítica · ronda 1/3 · LGTM**\n\n## Talla pre\n\n${T(60, 'XL')}\n`) };
+  check(C.planTalla(va, 60).poner.join() === '60', '(AP-173 a) planTalla: LGTM con talla-pre XL ⇒ poner talla:xl');
+  let w = mundo({ issues: { 60: { labels: ['critica:pendiente'], body: '' } }, comentarios: [com('@claude'), gateCom('manual'), veredicto(1, 'lgtm', { extra: `\n## Talla pre\n\n${T(60, 'XL')}\n` })] });
+  await correrPost(w, 60, 1);
+  check(w.issues[60].labels.includes('talla:xl') && w.issues[60].labels.includes('critica:lgtm') && arms(w).length === 1, '(AP-173 a) post: LGTM con talla-pre XL ⇒ talla:xl puesta y arm');
+  // (b) talla pre L ⇒ no.
+  w = mundo({ issues: { 61: { labels: ['critica:pendiente'], body: '' } }, comentarios: [com('@claude'), gateCom('manual'), veredicto(1, 'lgtm', { extra: `\n${T(61, 'L')}\n` })] });
+  await correrPost(w, 61, 1);
+  check(!w.issues[61].labels.includes('talla:xl') && arms(w).length === 1, '(AP-173 b) post: talla-pre L ⇒ sin talla:xl');
+  // (c) épica L con un eslabón cubierto XL ⇒ la label va solo al eslabón.
+  w = mundo({ issues: { 62: { labels: ['epica', 'critica:pendiente'], body: '' }, 63: { labels: [] }, 64: { labels: [] } },
+    comentarios: [com('@claude'), gateCom('manual'), veredicto(2, 'lgtm', { cubre: [62, 63, 64], extra: `\n${T(62, 'L')}\n${T(63, 'XL')}\n${T(64, 'M')}\n` })] });
+  await correrPost(w, 62, 2);
+  check(!w.issues[62].labels.includes('talla:xl') && w.issues[63].labels.includes('talla:xl') && !w.issues[64].labels.includes('talla:xl'), '(AP-173 c) post: épica L con eslabón cubierto XL ⇒ talla:xl solo en el eslabón');
+  // (d) ronda posterior que baja a L ⇒ la quita.
+  w = mundo({ issues: { 65: { labels: ['critica:lgtm', 'talla:xl'], body: '' } }, comentarios: [com('@claude'), gateCom('manual'), veredicto(1, 'lgtm', { extra: `\n${T(65, 'XL')}\n` }), com('@claude\n<!-- watchdog-rearm -->'), gateCom('watchdog-rearm'), veredicto(2, 'lgtm', { extra: `\n${T(65, 'L')}\n` })] });
+  await correrPost(w, 65, 2);
+  check(!w.issues[65].labels.includes('talla:xl'), '(AP-173 d) post: ronda posterior que baja a L ⇒ quita talla:xl');
+  // Bordes: BLOQUEANTE sin talla no toca la label; línea de un issue no cubierto no se etiqueta; cita entre backticks no cuenta.
+  w = mundo({ issues: { 66: { labels: ['critica:pendiente', 'talla:xl'], body: '' }, 67: { labels: [] } }, comentarios: [com('@claude'), gateCom('manual'), veredicto(1, 'bloqueante', { extra: `\n${T(67, 'XL')}\n` })] });
+  await correrPost(w, 66, 1);
+  check(w.issues[66].labels.includes('talla:xl') && !w.issues[67].labels.includes('talla:xl'), '(AP-173) post: ronda sin talla del issue no la toca; un issue no cubierto no se etiqueta');
+  check(C.tallasPre('ejemplo: `#9 · XL <!-- talla-pre: XL -->`').size === 0, '(AP-173) tallasPre: línea citada entre backticks no cuenta');
+  check(/C\.planTalla\(v, num\)/.test(postSrc) && postSrc.indexOf('C.planTalla(') < postSrc.indexOf('if (!plan.arm) return;'), '(AP-173) costura: el post-step aplica planTalla antes del arm');
 }
 
 // AP-172 (central#506): la ronda 3 corre en modo verificación. El step real
