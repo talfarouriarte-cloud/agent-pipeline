@@ -4699,6 +4699,6 @@ El PR citaba `AP-166` para este registro; ese número lo tomó central#529 (rol 
 
 **Términos de AP-099.** (a) autonomía: paneles con `audit-p0` por `needs-human`. Par de calidad: fuga de especificación a la auditoría, que no debe subir; divergencias aceptadas sin rectificación abierta, que deben bajar a cero.
 
-**Criterio falsable (mensual de enero, asesoramiento).** 0 paneles `needs-human` cuya causa sea una divergencia con ADR o ley que tenga issue de rectificación; toda `autonomous-decision` que **acepte una divergencia** con una cláusula citada de ADR o de ley lleva `rectificacion-abierta` (muestra completa del mes; una decisión que cita una cláusula solo para aplicarla no entra en la muestra — [B] de la crítica ronda 3).
+**Criterio falsable (mensual de enero, asesoramiento).** 0 paneles `needs-human` cuya causa sea una divergencia con ADR o ley que tenga issue de rectificación; toda `autonomous-decision` que **acepte una divergencia** con una cláusula citada de ADR o de ley lleva `rectificacion-abierta` (muestra completa del mes; una decisión que cita una cláusula para aplicarla no lleva el marcador ni entra en la muestra — [B] de la crítica ronda 3, enmienda del Architect central#527 `7998168935`).
 
 **Fecha.** 2026-12-23.
