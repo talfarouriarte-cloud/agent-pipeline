@@ -15,6 +15,9 @@
 //      watchdog.md y resolver-protocol.md (architect-resolve), reviewer.md
 //      (REVIEW sin `adr-divergence`), epic-auditor.md (§3, §4 y la frase de
 //      AP-131) y la fila `rectificacion-abierta` de protocol.md.
+//  (g) escalados [E] con dueño (AP-170, central#514): critic.md (marcador del
+//      escalado), watchdog.md (architect-resolve acusa y no arma), reviewer.md
+//      (`full-pr` tras parciales) y architect.md § 7 (cómo se acusa).
 // Además se ejercita a sí mismo: cada literal revertido en memoria tiene que
 // poner el banco ROJO (criterio falsable de la pieza 6).
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
@@ -40,6 +43,14 @@ const RECTIFICACION = [
   ['auditor', '≥1 semántico que NO tenga issue de rectificación abierto', 'epic-auditor.md §4: umbral sin el semántico con rectificación'],
   ['auditor', 'sigue §3 (issue de rectificación, sin correctivo tuyo; AP-131', 'epic-auditor.md: AP-131 sigue §3'],
   ['protocol', '| `<!-- rectificacion-abierta: #<n> -->`', 'protocol.md: fila `rectificacion-abierta`'],
+];
+
+// (g) AP-170: [clave, literal, descripción].
+const ESCALADOS = [
+  ['critic', 'en línea propia, `<!-- critica-pendiente: escalado <ADR·§> -->`', 'critic.md: marcador por hallazgo [E]'],
+  ['watchdog', '**Escalados [E] del Critic sin dueño: acusas, no armas (AP-170).**', 'watchdog.md: architect-resolve acusa y no arma'],
+  ['reviewer', 'Uno sin cubrir ⇒ `REVIEW` nombrándolo, nunca `LGTM`', 'reviewer.md: `full-pr` tras parciales'],
+  ['architect', '**Lo acusas** con un comentario posterior que lleve en línea propia `<!-- critica-pendiente-resuelto: escalado <ADR·§> -->`', 'architect.md § 7: cómo se acusa un escalado'],
 ];
 
 const ENCABEZADOS = [
@@ -84,6 +95,9 @@ function comprobar(t) {
   for (const [k, lit, desc] of RECTIFICACION) {
     if (!t[k].includes(lit)) fallos.push(`(f) ${desc} — falta «${lit}»`);
   }
+  for (const [k, lit, desc] of ESCALADOS) {
+    if (!t[k].includes(lit)) fallos.push(`(g) ${desc} — falta «${lit}»`);
+  }
   if (t.auditor.includes('sigue el camino de §4 (`needs-human`')) fallos.push('(f) epic-auditor.md conserva el camino de AP-131 a §4 (`needs-human`)');
   return fallos;
 }
@@ -113,6 +127,7 @@ const MUTACIONES = [
   ['d: con _archive', t => ({ ...t, architect: t.architect + '\n.claude/skills/_archive/\n' })],
   ['e: sin métrica', t => ({ ...t, auditor: t.auditor.replace('contextos de épica cargables sin épica viva', 'x') })],
   ...RECTIFICACION.map(([k, lit, desc]) => [`f: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
+  ...ESCALADOS.map(([k, lit, desc]) => [`g: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
   ['f: AP-131 vuelve a §4', t => ({ ...t, auditor: t.auditor + '\nsigue el camino de §4 (`needs-human`, sin correctivo tuyo)\n' })],
 ];
 for (const [nombre, mutar] of MUTACIONES) {
@@ -122,4 +137,4 @@ for (const [nombre, mutar] of MUTACIONES) {
   }
 }
 
-console.log(`check-mandatos verde: ${5 + RECTIFICACION.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);
+console.log(`check-mandatos verde: ${5 + RECTIFICACION.length + ESCALADOS.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);

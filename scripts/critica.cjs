@@ -25,6 +25,11 @@
 //    `.cola-central/vendored/scripts`, como `cola-prioridad.cjs`): `esArm`,
 //    `cedeAlCritic`, `cuentaComoRearm`. Sin módulo, el detector sigue como antes
 //    con `core.warning` (fail-open declarado).
+//  - AP-170 (central#514): `critic.yml` usa además `pendientesSinAcuse` y
+//    `textoSinDueno`; `check_critica` pasa los comentarios a `exencionGate`
+//    (copia de `pendientesSinDueno`); `watchdog.yml`, step «Re-emitir el arm
+//    tras el acuse de los escalados» (post-architect, `scripts/critica.cjs`
+//    grafteado): `reemisionTrasAcuse`, `textoReemision`.
 //
 // MARCADORES (fila en `protocol.md` § Marcadores):
 //  - `<!-- critica-gate -->` + `<!-- arm-retenido: <origen> -->` (comentario del
@@ -36,6 +41,10 @@
 //    contador de re-arms del Watchdog no lo cuenta — hallazgo G/D de la ronda 3).
 //  - `<!-- correctivo-auditor: #<panel> -->` (Auditor, PRIMERA línea del body del
 //    correctivo: lo exime del gate).
+//  - AP-170: `<!-- critica-pendiente: escalado <ADR·§> -->` (Critic, uno por
+//    hallazgo [E]); `<!-- critica-pendiente-resuelto: escalado <ADR·§> -->`
+//    (acuse, Architect); `<!-- critica-pendientes-sin-dueno -->` + la lista y
+//    `<!-- critica-sin-dueno-arm: origen=… ronda=N caso=… -->` (post-step).
 
 // ── copia-gate:inicio ── (copia LITERAL en `check_critica` de claude-code.yml; el banco compara el texto)
 const CRITICA_TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
@@ -60,15 +69,80 @@ const origenArm = (body) => {
 // PRIMERA línea no vacía del body (regla posicional AP-011).
 const esCorrectivoAuditor = (labels, issueBody) => labels.includes('correctivo')
   && /^\s*<!--\s*correctivo-auditor(?::\s*#?\d+)?\s*-->[ \t]*$/m.test((String(issueBody || '').split('\n').find((l) => l.trim()) || ''));
+// Pendientes del Critic con dueño antes del arm (AP-170, central#514). El
+// Critic declara cada hallazgo [E] en línea propia de su comentario de ronda
+// (`critica-pendiente: escalado <ADR·§>`); un comentario de confianza
+// posterior lo acusa (`critica-pendiente-resuelto: escalado <ADR·§>`). Solo
+// cuenta la lista del ÚLTIMO comentario de crítica; la comparación del texto
+// ignora los espacios. Marcadores fuera de código y en línea propia.
+const CRITICA_RONDA_RE = /^[ \t]*<!--\s*critica:\s*ronda=\d\s+veredicto=(?:bloqueante|lgtm)\s*-->[ \t]*$/m;
+const CRITICA_PENDIENTE_RE = /^[ \t]*<!--\s*critica-pendiente:\s*(escalado)\s+([^>]*?)\s*-->[ \t]*$/gm;
+const CRITICA_ACUSE_RE = /^[ \t]*<!--\s*critica-pendiente-resuelto:\s*(escalado)\s+([^>]*?)\s*-->[ \t]*$/gm;
+const CRITICA_SIN_DUENO_RE = /^[ \t]*<!--\s*critica-pendientes-sin-dueno\s*-->[ \t]*$/m;
+const critDeConfianza = (c) => CRITICA_TRUSTED.has(c && c.author_association);
+const critClave = (tipo, texto) => `${tipo} ${String(texto || '').replace(/\s+/g, '')}`;
+const critPendientesDe = (body) => {
+  const vistos = new Set();
+  return [...critDespojar(body).matchAll(CRITICA_PENDIENTE_RE)]
+    .map((m) => ({ tipo: m[1], texto: m[2].trim(), clave: critClave(m[1], m[2]) }))
+    .filter((p) => !vistos.has(p.clave) && vistos.add(p.clave));
+};
+// Índice del último comentario de crítica (marcador de ronda, de confianza), o -1.
+const critUltimaCritica = (cs) => {
+  let idx = -1;
+  (cs || []).forEach((c, i) => { if (critDeConfianza(c) && CRITICA_RONDA_RE.test(critDespojar(c.body))) idx = i; });
+  return idx;
+};
+// Claves acusadas en comentarios de confianza posteriores a `desde`.
+const critAcusados = (cs, desde) => {
+  const ok = new Set();
+  (cs || []).forEach((c, i) => {
+    if (i <= desde || !critDeConfianza(c)) return;
+    for (const m of critDespojar(c.body).matchAll(CRITICA_ACUSE_RE)) ok.add(critClave(m[1], m[2]));
+  });
+  return ok;
+};
+// Pendientes del último comentario de crítica sin acuse posterior ⇒ lista.
+const pendientesSinAcuse = (comentarios) => {
+  const cs = comentarios || [];
+  const idx = critUltimaCritica(cs);
+  if (idx < 0) return [];
+  const ok = critAcusados(cs, idx);
+  return critPendientesDe(cs[idx].body).filter((p) => !ok.has(p.clave));
+};
+// Último comentario `critica-pendientes-sin-dueno` (post-step de critic.yml),
+// posterior al último comentario de crítica: { idx, listados, pendientes }
+// (`pendientes` = los listados sin acuse), o null. Uno anterior a una crítica
+// nueva ya no cuenta: el post-step de esa crítica decide otra vez.
+const pendientesSinDueno = (comentarios) => {
+  const cs = comentarios || [];
+  const desde = critUltimaCritica(cs);
+  let idx = -1;
+  cs.forEach((c, i) => { if (i > desde && critDeConfianza(c) && CRITICA_SIN_DUENO_RE.test(critDespojar(c.body))) idx = i; });
+  if (idx < 0) return null;
+  const listados = critPendientesDe(cs[idx].body);
+  const ok = critAcusados(cs, desde);
+  return { idx, listados, pendientes: listados.filter((p) => !ok.has(p.clave)) };
+};
 // Exenciones del gate AP-116, en este orden (AP-128 pieza 2(c)). `exento`
 // ⇒ el arm continúa. Si no, `mecanico` dice si el arm entrante es un re-arm
-// mecánico retenido con la crítica en curso (no abre ronda).
-const exencionGate = (labels, armBody, issueBody) => {
+// mecánico retenido con la crítica en curso (no abre ronda), y `pendientes`
+// (AP-170) los escalados sin acuse del comentario `critica-pendientes-sin-dueno`
+// por los que se retiene un arm que la crítica ya liberó (no abre ronda, sea
+// cual sea el origen). Sin ese comentario, `critica:lgtm` y `critica-na` pasan
+// como antes (fail-open AP-117 y override humano).
+const exencionGate = (labels, armBody, issueBody, comentarios = []) => {
   const origen = origenArm(armBody);
   const enCurso = CRITICA_EN_CURSO.some((n) => labels.includes(n));
-  const r = (exento, motivo) => ({ exento, motivo, origen, mecanico: !exento && origen !== 'manual' && enCurso });
+  const r = (exento, motivo, pendientes = []) => ({ exento, motivo, origen, mecanico: !exento && origen !== 'manual' && enCurso, pendientes });
+  const auditoria = ['auditoria', 'auditoria-completa'].some((n) => labels.includes(n));
+  const liberado = labels.includes('critica:lgtm') || labels.includes('critica-na');
+  if (liberado && !auditoria && origen !== 'epic-partial-relaunch' && !esCorrectivoAuditor(labels, issueBody)) {
+    const sd = pendientesSinDueno(comentarios);
+    if (sd && sd.pendientes.length) return r(false, 'pendientes-sin-dueno', sd.pendientes);
+  }
   if (labels.includes('critica:lgtm')) return r(true, 'critica:lgtm');
-  if (['auditoria', 'auditoria-completa'].some((n) => labels.includes(n))) return r(true, 'auditoria');
+  if (auditoria) return r(true, 'auditoria');
   if (labels.includes('critica-na')) return r(true, 'critica-na');
   if (esCorrectivoAuditor(labels, issueBody)) return r(true, 'correctivo-auditor');
   if (origen === 'epic-partial-relaunch') return r(true, 'epic-partial-relaunch');
@@ -180,7 +254,7 @@ const neutralizarHallazgo = (l) => MARCADORES_COPIA.reduce(
 // Texto del arm re-emitido. Conserva el marcador de ORIGEN (un relaunch sigue
 // siendo relaunch para los guards de cadena y serial) y añade `arm-reemitido`,
 // que el contador de re-arms del Watchdog excluye: la re-emisión no gasta cap.
-function textoReemision({ origen, ronda, caso, aps = 'AP-128', hallazgos = [] }) {
+function textoReemision({ origen, ronda, caso, aps = 'AP-128', hallazgos = [], tras = null }) {
   const lineas = ['@claude', ''];
   if (caso === 'ronda3') {
     lineas.push(`Arm tras ronda 3 bloqueante (ronda ${ronda}, AP-117/119, ${aps}): \`critica-na\`. Hallazgos sin resolver de la crítica: ANTES de tocar código publica con \`gh api\` un comentario que empiece por el marcador \`critica-leida\` y declara, por hallazgo, «aplico» o «no aplico: <por qué>» (\`creator.md\` § «Al arrancar»).`);
@@ -191,10 +265,68 @@ function textoReemision({ origen, ronda, caso, aps = 'AP-128', hallazgos = [] })
   } else {
     lineas.push(`Arm tras crítica (ronda ${ronda}, ${aps}): el post-step del Critic re-emite el arm que el gate retuvo (origen: \`${origen}\`).`);
   }
+  if (tras === 'acuse') lineas.push('', 'Re-emitido por el Watchdog tras el acuse de los escalados [E] de la crítica (AP-170): todos tienen dueño (`critica-pendiente-resuelto`).');
   lineas.push('');
   if (origen && origen !== 'manual') lineas.push(`<!-- ${origen} -->`);
   lineas.push(`<!-- arm-reemitido: ${origen || 'manual'} -->`);
   return lineas.join('\n');
+}
+
+// Comentario del post-step cuando la crítica libera el arm con escalados sin
+// acuse (AP-170): en vez del arm, `stalled` + este comentario, que guarda lo
+// que la re-emisión necesita (origen del arm retenido, ronda, caso y, en ronda
+// 3, los hallazgos que habría copiado `textoReemision`, desactivados). Sin
+// mención de arm: no es un arm. `origen` = `ninguno` si no había arm retenido.
+const SIN_DUENO_ARM_RE = /^[ \t]*<!--\s*critica-sin-dueno-arm:\s*origen=([a-z][a-z-]*)\s+ronda=(\d)\s+caso=([a-z0-9-]+)\s*-->[ \t]*$/m;
+const HALLAZGOS_INI = '<!-- critica-hallazgos:inicio -->';
+const HALLAZGOS_FIN = '<!-- critica-hallazgos:fin -->';
+function textoSinDueno({ pendientes = [], origen = 'ninguno', ronda, caso, cierre, hallazgos = [] }, runUrl = '') {
+  const l = [`**critic · post-step (AP-170)**: \`${cierre}\` puesta, pero la crítica deja ${pendientes.length} escalado(s) [E] sin acuse${runUrl ? ` ([run](${runUrl}))` : ''}. **No se arma**: \`stalled\` convoca a architect-resolve, que por cada uno decide qué cláusula rige, abre el issue de rectificación y publica el acuse (\`watchdog.md\` § «Régimen autónomo — architect-resolve»). Con todos acusados, el Watchdog re-emite el arm retenido (origen \`${origen}\`) y quita \`stalled\`; si acusa el Architect de chat, quita él \`stalled\` y re-arma.`, '',
+    'Pendientes:', ...pendientes.map((x) => `- ${x.tipo} ${neutralizarHallazgo(x.texto)}`), '',
+    'Acuse (comentario posterior, en línea propia, más la rectificación citada, el issue de rectificación o la decisión de no rectificar con su motivo): el mismo marcador con `-resuelto`.'];
+  if (caso === 'ronda3') l.push('', 'Hallazgos de la ronda 3 que llevará el arm re-emitido:', HALLAZGOS_INI, ...hallazgos.map((h) => `- ${neutralizarHallazgo(h)}`), HALLAZGOS_FIN);
+  l.push('', '<!-- critica-pendientes-sin-dueno -->', ...pendientes.map((x) => `<!-- critica-pendiente: ${x.tipo} ${x.texto} -->`),
+    `<!-- critica-sin-dueno-arm: origen=${origen || 'ninguno'} ronda=${ronda} caso=${caso} -->`);
+  return l.join('\n');
+}
+
+// Re-emisión tras el acuse (AP-170, step del Watchdog post-architect). Con el
+// último `critica-pendientes-sin-dueno` vigente y TODOS sus pendientes
+// acusados, devuelve { quitarStalled: true, arm: { origen, ronda, caso,
+// hallazgos } | null }; si no, null. «Arm posterior» que impide re-emitir =
+// un comentario con `esArm` posterior al marcador que NO fue retenido: el gate
+// no publicó detrás de él (antes del arm siguiente) un `arm-retenido` /
+// `critica-gate` de confianza (enmienda del Architect, ronda 3: un re-arm que
+// el gate retuvo no impide la re-emisión). Sin arm retenido en el marcador
+// (`origen=ninguno`) vale el último retenido después; sin ninguno, solo se
+// quita `stalled`.
+function reemisionTrasAcuse(comentarios) {
+  const cs = comentarios || [];
+  const sd = pendientesSinDueno(cs);
+  if (!sd || sd.pendientes.length) return null;
+  const despojado = cs.map((c) => critDespojar(c.body));
+  const esRetencion = (i) => confianza(cs[i]) && (RETENIDO_RE.test(despojado[i]) || GATE_RE.test(despojado[i]));
+  let origenPosterior = null;
+  for (let i = sd.idx + 1; i < cs.length; i++) {
+    if (esRetencion(i)) { const m = despojado[i].match(RETENIDO_RE); origenPosterior = m ? m[1] : 'manual'; }
+    if (!esArm(cs[i].body)) continue;
+    let retenido = false;
+    for (let j = i + 1; j < cs.length; j++) {
+      if (esRetencion(j)) { retenido = true; break; }
+      if (esArm(cs[j].body)) break;
+    }
+    if (!retenido) return null;
+  }
+  const meta = String(cs[sd.idx].body || '').match(SIN_DUENO_ARM_RE);
+  const ronda = meta ? Number(meta[2]) : null;
+  const caso = meta ? meta[3] : 'lgtm';
+  let origen = meta ? meta[1] : 'manual';
+  if (origen === 'ninguno') origen = origenPosterior;
+  if (!origen) return { quitarStalled: true, arm: null };
+  const body = String(cs[sd.idx].body || '');
+  const a = body.indexOf(HALLAZGOS_INI), b = body.indexOf(HALLAZGOS_FIN);
+  const hallazgos = a >= 0 && b > a ? body.slice(a + HALLAZGOS_INI.length, b).split('\n').map((x) => x.trim()).filter((x) => x.startsWith('- ')).map((x) => x.slice(2)) : [];
+  return { quitarStalled: true, arm: { origen, ronda, caso, hallazgos } };
 }
 
 // Cadena `launch-next` desde el body de la épica, hasta el body con
@@ -254,6 +386,7 @@ module.exports = {
   CRITICA_TRUSTED, CRITICA_REARM, CRITICA_EN_CURSO, CRITICA_PING_RE, HOLDS,
   VEREDICTO_RE, CUBRE_RE, RETENIDO_RE, REEMITIDO_RE,
   critDespojar, esArm, origenArm, esCorrectivoAuditor, exencionGate,
+  pendientesSinAcuse, pendientesSinDueno, textoSinDueno, reemisionTrasAcuse, SIN_DUENO_ARM_RE,
   leerVeredicto, planLabels, armRetenido, hallazgosAbiertos, neutralizarHallazgo, textoReemision,
   cadenaDesdeBody, cedeAlCritic, cuentaComoRearm,
   LINT_RE, ultimaCriticaEsLintRojo, textoLint,

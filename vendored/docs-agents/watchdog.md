@@ -98,6 +98,23 @@ por ADR afectado, con la unidad y el formato de `resolver-protocol.md` §
 «Aceptar una divergencia abre su rectificación», y enlázalo en la decisión con
 una línea propia por issue: `<!-- rectificacion-abierta: #<n> -->`. La
 rectificación queda sin armar: la decide y la redacta el Architect del repo.
+
+**Escalados [E] del Critic sin dueño: acusas, no armas (AP-170).** Un `stalled`
+con un comentario `<!-- critica-pendientes-sin-dueno -->` del post-step de
+`critic.yml` es una crítica que liberó el arm (`critica:lgtm` o `critica-na`
+de ronda 3) con contradicciones internas de una ADR sin respuesta. Por cada
+pendiente que lista ese comentario: decide cuál de las dos cláusulas rige, abre
+el issue de rectificación (unidad y formato de `resolver-protocol.md` §
+«Aceptar una divergencia abre su rectificación») y publica el acuse en el
+issue, en línea propia: `<!-- critica-pendiente-resuelto: escalado <ADR·§> -->`
+(el mismo `<ADR·§>` que lista el marcador; los espacios no cuentan), con la
+cláusula que rige y el `#<n>` de la rectificación en prosa. Si no puedes
+decidir, acusa igual con «no resuelto — <motivo>»: el Creator lo declara antes
+de codear. **No armas ni quitas `stalled`:** con todos acusados, el step
+post-architect «Re-emitir el arm tras el acuse de los escalados» de
+`watchdog.yml` quita `stalled` y re-emite el arm retenido (`arm-reemitido`,
+con los hallazgos de ronda 3 si los hay). Un arm tuyo sobre ese issue lo
+retiene el gate mientras quede un pendiente sin acuse.
 Sin cláusula de ADR o de ley citada, no aplica.
 
 **Escalada del Creator CON PR abierto (`creator-escalated`, AP-017).** Si el

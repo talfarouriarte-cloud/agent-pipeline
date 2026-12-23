@@ -52,6 +52,17 @@ Auditor usa la misma unidad y el mismo formato (`epic-auditor.md` §3).
   redacción propuesta. Si lo que debe moverse es el código y no el ADR, dilo
   así en la redacción propuesta: el Architect decide.
 
+## Escalados [E] del Critic sin dueño (AP-170)
+
+Un `stalled` con `<!-- critica-pendientes-sin-dueno -->` (post-step de
+`critic.yml`) lista contradicciones internas de una ADR que el Critic escaló y
+nadie respondió. Por cada una, el resolver decide cuál de las dos cláusulas
+rige, abre el issue de rectificación con la unidad y el formato de la sección
+anterior y publica el acuse `<!-- critica-pendiente-resuelto: escalado <ADR·§> -->`
+en línea propia, con la cláusula que rige y el `#<n>` en prosa (o «no
+resuelto — <motivo>» si no puede decidir). No arma: la re-emisión es mecánica
+(`watchdog.yml`, step post-architect) cuando todos tienen acuse.
+
 Excepciones absolutas (humano siempre): `.github/workflows/*` y
 los ficheros congelados del repo (lista en el anexo) (zonas protegidas), promoción de la rama por defecto a producción, y el
 cortacircuito de doble rebote (ver watchdog.md).
