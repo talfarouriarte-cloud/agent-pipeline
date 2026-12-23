@@ -2372,6 +2372,62 @@ jobs:
           echo "path=" >> "$GITHUB_OUTPUT"
           echo "::warning::Bun desde npm falló; la action usará setup-bun"
 
+      # AP-173 (central#525, ruling mensual 2026-12-23 posición 52): un issue de
+      # talla pre XL (label `talla:xl`, la pone el post-step de `critic.yml`)
+      # arranca con ceil(1,5 × `creator_max_turns`). Issue del run = el armado;
+      # en un run sobre PR, el de su rama `claude/issue-N-*` (también el
+      # redactor de ley, que comparte el step `creator`). Vale para cualquier
+      # origen del arm, también `epic-auto-launch`. No aplica a la sesión del
+      # Auditor (issue `auditoria`/`auditoria-completa`). El factor es constante
+      # del workflow, no un input (superficie `workflow_call` sin cambios).
+      # Fail-open: sin issue, sin label o con la lectura caída, el valor de hoy.
+      # Banco: scripts/check-presupuesto-turnos.mjs.
+      - name: Presupuesto de turnos (AP-173)
+        id: presupuesto
+        if: |
+          steps.check_pause.outputs.paused != 'true'
+          && steps.check_iterations.outputs.cap_reached != 'true'
+          && steps.check_chain.outputs.broken != 'true'
+          && steps.check_critica.outputs.blocked != 'true'
+          && steps.check_panel.outputs.blocked != 'true'
+          && steps.check_serial.outputs.blocked != 'true'
+          && steps.check_flight.outputs.blocked != 'true'
+          && steps.ley_ruta.outputs.ruta != 'nada'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          CREATOR_MAX_TURNS: ${{ inputs.creator_max_turns }}
+        with:
+          script: |
+            const FACTOR_XL = 1.5;
+            const TALLA_XL = 'talla:xl';
+            const base = Number(process.env.CREATOR_MAX_TURNS) || 200;
+            const fijar = (v, motivo) => { core.setOutput('max_turns', String(v)); core.notice(`presupuesto (AP-173): --max-turns ${v} (${motivo}).`); };
+            try {
+              const { owner, repo } = context.repo;
+              const pl = context.payload;
+              const esPR = !!(pl.pull_request || (pl.issue && pl.issue.pull_request));
+              let n = null;
+              if (esPR) {
+                let ref = pl.pull_request && pl.pull_request.head && pl.pull_request.head.ref;
+                if (!ref) {
+                  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: (pl.pull_request && pl.pull_request.number) || pl.issue.number });
+                  ref = pr && pr.head && pr.head.ref;
+                }
+                const m = String(ref || '').match(/^claude\/issue-(\d+)-/);
+                n = m ? Number(m[1]) : null;
+              } else n = pl.issue ? pl.issue.number : null;
+              if (!n) return fijar(base, 'sin issue del run');
+              const { data: iss } = await github.rest.issues.get({ owner, repo, issue_number: n });
+              const labels = (iss.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+              if (!labels.includes(TALLA_XL)) return fijar(base, `#${n} sin ${TALLA_XL}`);
+              if (['auditoria', 'auditoria-completa'].some(x => labels.includes(x))) return fijar(base, `#${n} es auditoría`);
+              return fijar(Math.ceil(FACTOR_XL * base), `#${n} con ${TALLA_XL}: ${FACTOR_XL} × ${base}`);
+            } catch (e) {
+              core.warning(`presupuesto (AP-173): lectura caída (${e.message}); valor de hoy.`);
+              return fijar(base, 'fail-open');
+            }
+
       - name: Run Claude Code
         if: |
           steps.check_pause.outputs.paused != 'true'
@@ -2474,7 +2530,7 @@ jobs:
           claude_args: |
             --model ${{ vars.PIPELINE_CREATOR_MODEL || inputs.creator_model }}
             --effort medium
-            --max-turns ${{ inputs.creator_max_turns }}
+            --max-turns ${{ steps.presupuesto.outputs.max_turns || inputs.creator_max_turns }}
             --permission-mode bypassPermissions
             --allowedTools "Bash(gh pr create:*),Bash(gh pr view:*),Bash(gh pr edit:*),Bash(gh pr ready:*),Bash(gh pr checks:*),Bash(gh pr merge:*),Bash(gh api:*)"
 

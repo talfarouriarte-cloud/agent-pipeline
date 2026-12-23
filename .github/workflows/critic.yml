@@ -377,6 +377,18 @@ jobs:
               try { await github.rest.issues.addLabels({ ...O, issue_number: n, labels: plan.cubiertos.poner }); }
               catch (e) { core.warning(`#${n} (critica-cubre): no pude poner ${plan.cubiertos.poner.join(', ')} (${e.message}).`); }
             }
+            // AP-173 (central#525): talla pre XL ⇒ `talla:xl` en el issue y en cada
+            // eslabón cubierto con su propia línea XL; otra talla ⇒ se quita. Antes
+            // del arm: la label existe cuando arranca el Creator (su presupuesto).
+            const talla = C.planTalla(v, num);
+            for (const n of talla.poner) {
+              try { await github.rest.issues.addLabels({ ...O, issue_number: n, labels: [C.TALLA_XL] }); }
+              catch (e) { core.warning(`#${n}: no pude poner ${C.TALLA_XL} (${e.message}).`); }
+            }
+            for (const n of talla.quitar) {
+              try { await github.rest.issues.removeLabel({ ...O, issue_number: n, name: C.TALLA_XL }); } catch (e) { /* no la tenía */ }
+            }
+            if (talla.poner.length) core.notice(`talla pre XL (AP-173): ${C.TALLA_XL} en ${talla.poner.map(n => `#${n}`).join(', ')}.`);
             if (!plan.arm) return;
             // AP-121: un ruling de la cola mensual solo lo arma la cola.
             if (labels.includes('mensual:aprobada')) { core.notice('mensual:aprobada: el arm es de self-mensual-queue (AP-121). Sin arm.'); return; }
