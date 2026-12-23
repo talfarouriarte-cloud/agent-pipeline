@@ -4828,3 +4828,28 @@ El PR citaba `AP-166` para este registro; ese número lo tomó central#529 (rol 
 **Criterio falsable (mensual de enero, asesoramiento).** En las cadenas con 3 rondas, la ronda 3 cuesta ≤ 50 % de la media de las rondas 1 y 2 de esa cadena; la fuga de especificación de esas cadenas no supera la de las cadenas con 3 rondas de diciembre. **Si la fuga sube, se revierte.**
 
 **Fecha.** 2026-12-23.
+
+## AP-173 — Un issue de talla pre XL arranca con 1,5 × `max-turns` (label `talla:xl`) y el Architect lo parte al hornear (2026-12-23)
+
+**Contexto.** central#525 (origen asesoramiento#5268 y #5265; re-propuesta de central#413 con el coste medido que pidió la mensual de diciembre; evidencia por dedupe en los lotes hasta #5472–#5600). Ruling de la revisión mensual del 2026-12-23, posición 52, corregido tras la crítica de ronda 1. En dos épicas seguidas el E1 de talla XL murió en el tope de turnos del Creator: 201 turnos y 1,02 M ponderados cada sesión, el 23 % y el 45 % del coste de su épica. Otros XL del mismo lote cerraron con 115 y 127 turnos. La talla pre del Critic (AP-128) ya estaba publicada y nada la unía con el presupuesto. Retener el arm hasta que alguien parta el issue pararía la cadena por un control, y partir un eslabón horneado desde architect-resolve no es fiable: se da presupuesto y la partición queda para quien hornea.
+
+**Decisión.**
+1. **Label `talla:xl`** (`templates/labels.json`, `templates/labels-usage.json`). La pone el post-step «Verificación de presencia del resultado» de `critic.yml`, junto a las labels del veredicto y antes del arm, en cada issue cuya línea `talla-pre` del comentario de crítica sea `XL`: el issue criticado y, en épica, cada eslabón de `critica-cubre` con su propia línea. Si una ronda posterior le da otra talla, la quita. Lógica en `planTalla`/`tallasPre` de `vendored/scripts/critica.cjs`. La sesión del Critic no pone labels.
+2. **Presupuesto.** Step nuevo «Presupuesto de turnos (AP-173)» de `claude-code.yml`, antes de «Run Claude Code»: si el issue del run (el armado; en un run sobre PR, el de su rama `claude/issue-N-*`) lleva `talla:xl`, `--max-turns` = ceil(1,5 × `creator_max_turns`); si no, `creator_max_turns`. Vale para cualquier origen del arm, también `epic-auto-launch`. El factor es una constante del workflow. Fail-open: sin issue, sin label o con la lectura caída, el valor de siempre (y `--max-turns` cae al input si el step no corre).
+3. **Regla de dimensionamiento** (`architect.md` § 5, viñeta nueva tras «Horneado de épicas»): un eslabón que el Architect estime XL se parte en dos al hornear; `talla:xl` en un issue ya criticado es la señal de que no se hizo, y el Architect o el coordinador pueden partirlo antes de que se arme.
+4. **`protocol.md`**: fila append-only de `talla:xl` en § Labels.
+5. **Banco.** `scripts/check-critica.mjs` sobre el post-step real: (a) LGTM con `talla-pre: XL` ⇒ `talla:xl`; (b) `L` ⇒ no; (c) épica L con un eslabón cubierto XL ⇒ solo el eslabón; (d) ronda posterior que baja a L ⇒ la quita; bordes (ronda sin talla no la toca, issue no cubierto no se etiqueta, línea citada no cuenta). `scripts/check-presupuesto-turnos.mjs` (nuevo, colgado del array de `check-embedded-js.mjs`) sobre el step real: (e) 200 y `talla:xl` ⇒ 300; (f) 200 sin label ⇒ 200; (g) 125 y label ⇒ 188; (h) issue `auditoria`/`auditoria-completa` con la label ⇒ 200; run sobre PR ⇒ issue de la rama; lectura caída ⇒ base; costuras con el step `creator`.
+
+**Decisiones del Creator declaradas.**
+- *Redactor de ley*: comparte el step `creator` (AP-153), así que el redactor de un PR `ley:*` cuya rama sea de un issue `talla:xl` también arranca con 1,5×. Es la regla literal («el issue de su rama»); no se excluye.
+- *Auditor*: guard explícito por label (`auditoria`/`auditoria-completa` ⇒ valor de siempre), con caso (h). Por construcción ya no la llevaría (arm exento del gate de crítica, sin línea de talla).
+- *Issue no cubierto*: una línea `talla-pre` de un issue que no es el criticado ni está en `critica-cubre` no se etiqueta (una cita en la prosa no mueve presupuesto).
+- *Label rancia en el fail-open* (no bloqueante de la crítica r2): una ronda posterior sin marcador no publica talla y la `talla:xl` anterior se queda. Se acepta: el efecto es solo presupuesto de más.
+
+**Qué NO.** No se retiene ningún arm; no hay `stalled`, `xl-ok` ni `talla-xl-sin-particion`. architect-resolve no parte issues. No se calcula la talla sobre el body. No se recorta ningún presupuesto. Superficie `workflow_call` sin cambios. No aplica a la sesión del Auditor.
+
+**Términos de AP-099.** (b) tokens ponderados del Creator por punto en los issues XL. Coste aceptado: hasta un 50 % más de turnos en un XL; si la sesión muere igualmente, se pierden 1,5 M en vez de 1 M. Par de calidad: fuga y rework de esos issues.
+
+**Criterio falsable (mensual de enero, asesoramiento).** 0 sesiones del Creator muertas por `max-turns` en un issue con `talla:xl` (base: 2 en el lote #5195–#5268). **Si muere alguna con el presupuesto ampliado, en enero se decide el gate de partición antes del arm.**
+
+**Fecha.** 2026-12-23.
