@@ -119,12 +119,21 @@ jobs:
       # setup para morir en el Guard serial con 401. PRIMER step del job: sin
       # checkout ni setup delante. 401 ×2 ⇒ escala y aborta; los steps
       # `always()` de abajo se gatean con `steps.preflight.outputs.dead`.
+      # AP-171 (central#509): después del PAT, la credencial de Claude del modo
+      # activo; vacía ⇒ mismo `dead=true`, escalada propia y retenido anotado.
       - name: Preflight de credencial (fail-fast, AP-091)
         id: preflight
         uses: actions/github-script@v7
         env:
           PREFLIGHT_PAT: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
           PREFLIGHT_ROLE: creator
+          # AP-171 (central#509): credencial de Claude del modo activo. El modo
+          # se calcula con la MISMA expresión que el switch de la action.
+          PREFLIGHT_CLAUDE_CHECK: 'true'
+          PREFLIGHT_CLAUDE_MODE: ${{ vars.PIPELINE_CLAUDE_AUTH == 'api' && 'api' || 'max' }}
+          PREFLIGHT_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PREFLIGHT_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          PREFLIGHT_ITEM: ${{ github.event.issue.number || github.event.pull_request.number }}
         with:
           script: |
             // Preflight de credencial fail-fast (AP-091, central#259). Primer step del
@@ -146,6 +155,68 @@ jobs:
             const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const anclado = (txt, m) => new RegExp('^[ \\t]*' + esc(m) + '[ \\t]*$', 'm').test(txt || '');
 
+            // AP-171 (central#509; enmienda AP-091): credencial de Claude del MODO ACTIVO.
+            // Solo con `PREFLIGHT_CLAUDE_CHECK=true` (job del Creator; el `detect` lleva la
+            // misma copia inerte). Modo igual que la action: `api` si la variable vale `api`;
+            // si no, `max`. Secreto del modo vacío ⇒ aborto FIRME (`dead=true` y
+            // `setFailed` ANTES de tocar la API) y, con el PAT por `fetch`, UNA escalada
+            // propia `pipeline-credential-ausente` (fuera del canal del heartbeat) y la
+            // anotación `credencial-retenido: #N` una vez por N. Si la escalada o la
+            // anotación fallan: warning y el aborto sigue en pie. Sin llamada a Anthropic.
+            // La recuperación corre en otro step, con el módulo en disco
+            // (`vendored/scripts/credencial-claude.cjs`); aquí no hay checkout.
+            async function credencialClaude() {
+              const MODO = process.env.PREFLIGHT_CLAUDE_MODE === 'api' ? 'api' : 'max';
+              const SECRETO = MODO === 'api' ? 'ANTHROPIC_API_KEY' : 'CLAUDE_CODE_OAUTH_TOKEN';
+              const valor = (MODO === 'api' ? process.env.PREFLIGHT_ANTHROPIC_API_KEY : process.env.PREFLIGHT_CLAUDE_CODE_OAUTH_TOKEN) || '';
+              if (valor !== '') { core.info(`preflight (${ROLE}): credencial de Claude del modo ${MODO} (\`${SECRETO}\`) presente.`); return; }
+              core.setOutput('dead', 'true');
+              core.setFailed(`Credencial de Claude ausente: \`${SECRETO}\` vacío en modo ${MODO} — job \`${ROLE}\` abortado por el preflight antes de la action (AP-171).`);
+              const AUS = '<!-- pipeline-credential-ausente -->';
+              const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+              const N = Number(process.env.PREFLIGHT_ITEM || 0) || null;
+              const api = async (method, path, body) => {
+                const res = await fetch(`https://api.github.com/repos/${owner}/${repo}${path}`, { method,
+                  headers: { Authorization: `Bearer ${PAT}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+                  body: body === undefined ? undefined : JSON.stringify(body) });
+                if (!res.ok) throw new Error(`${method} ${path} ⇒ ${res.status}`);
+                return res.json();
+              };
+              const runUrl = `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${owner}/${repo}/actions/runs/${context.runId}`;
+              const texto = [
+                `La credencial de Claude del modo activo llega **vacía**: \`PIPELINE_CLAUDE_AUTH\` ⇒ modo \`${MODO}\`, y el secret \`${SECRETO}\` no está en este repo o el stub no lo pasa al reusable. Detectado por el preflight del job \`${ROLE}\`, que ha abortado antes de la action (sin sesión ni execution file).`,
+                ``,
+                `**Consecuencia mientras dure.** Toda sesión del modo activo moriría en la validación de entorno de la action. El preflight aborta antes: no se gasta \`audit-rearm-auto\` ni se pone \`stalled\`, y cada ítem retenido queda anotado aquí con \`credencial-retenido\`.`,
+                ``,
+                `**Qué hacer.** Poner el secret \`${SECRETO}\` (y pasarlo en el stub si no lo pasa). Lo demás se recupera solo: el siguiente preflight verde o el siguiente tick del Watchdog re-arma cada retenido (\`credencial-rearm\`) y cierra esta escalada (AP-171).`,
+                ``,
+                `**Run:** ${runUrl}`,
+              ].join('\n');
+              try {
+                const abiertas = await api('GET', '/issues?labels=human-needed&state=open&per_page=100');
+                let escalada = abiertas.find(i => !i.pull_request && anclado(i.body, AUS));
+                let previos = [];
+                if (escalada) {
+                  core.info(`escalada de credencial de Claude ya abierta (#${escalada.number}): no duplico.`);
+                  previos = await api('GET', `/issues/${escalada.number}/comments?per_page=100`);
+                } else {
+                  escalada = await api('POST', '/issues', { title: `Credencial de Claude ausente (modo ${MODO})`, labels: ['human-needed'], body: `${texto}\n\n${AUS}` });
+                  core.warning(`preflight: escalada human-needed #${escalada.number} abierta (credencial de Claude ausente).`);
+                }
+                if (N) {
+                  // Una vez por N: ya anotado si su último `credencial-retenido` es posterior a su último `credencial-rearm`.
+                  let ret = -1, rearm = -1;
+                  previos.forEach((c, i) => {
+                    if (!TRUSTED.has(c.author_association)) return;
+                    if (anclado(c.body, `<!-- credencial-retenido: #${N} -->`)) ret = i;
+                    if (anclado(c.body, `<!-- credencial-rearm: #${N} -->`)) rearm = i;
+                  });
+                  if (ret > rearm) core.info(`#${N} ya anotado como retenido en #${escalada.number}.`);
+                  else await api('POST', `/issues/${escalada.number}/comments`, { body: `Retenido por credencial de Claude ausente: #${N} (run ${runUrl}).\n\n<!-- credencial-retenido: #${N} -->` });
+                }
+              } catch (e) { core.warning(`preflight: la escalada de credencial de Claude falló (${e.message}); el aborto sigue en pie.`); }
+            }
+
             async function probe() {
               try {
                 const res = await fetch('https://api.github.com/rate_limit', {
@@ -159,6 +230,7 @@ jobs:
             if (!(s1 === 401 && s2 === 401)) {
               if (s2 !== 200) core.warning(`preflight (${ROLE}): /rate_limit devolvió ${s1}/${s2}, no 401/401 — transitorio, sigo (fail-open).`);
               core.setOutput('dead', 'false');
+              if (process.env.PREFLIGHT_CLAUDE_CHECK === 'true') await credencialClaude();
               return;
             }
             core.setOutput('dead', 'true');
@@ -1357,6 +1429,47 @@ jobs:
           path: .cola-central
           sparse-checkout: vendored/scripts
           sparse-checkout-cone-mode: true
+
+      # AP-171 (central#509, enmienda del Architect a la ronda 3): la
+      # RECUPERACIÓN va aquí y no en el preflight, porque el módulo solo está en
+      # disco tras «Módulos vendored del central». Con la credencial del modo
+      # activo presente y una escalada `pipeline-credential-ausente` abierta,
+      # re-arma cada `credencial-retenido` (salvo el ítem de este run) y la
+      # cierra. Mismo step en el `detect` del Watchdog, en cada tick.
+      - name: Recuperar lo retenido por credencial de Claude ausente (AP-171)
+        if: |
+          always()
+          && steps.preflight.outputs.dead != 'true'
+          && steps.check_pause.outputs.paused != 'true'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          CRED_CLAUDE_MODE: ${{ vars.PIPELINE_CLAUDE_AUTH == 'api' && 'api' || 'max' }}
+          CRED_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CRED_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CRED_ORIGEN: creator
+          CRED_PROPIO: ${{ github.event.issue.number || github.event.pull_request.number }}
+        with:
+          # PAT: el re-arm tiene que disparar el workflow del Creator (AP-091 #268).
+          github-token: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+          script: |
+            // AP-171 (central#509): recuperación de lo retenido por credencial de Claude
+            // ausente. Copia IDÉNTICA en `claude-code.yml` y en el `detect` de
+            // `watchdog.yml` (banco `check-credencial-claude.mjs`); la lógica vive en
+            // `vendored/scripts/credencial-claude.cjs`. Fail-open: módulo no cargable o
+            // API que lanza ⇒ warning y el job sigue normal.
+            let M = null;
+            for (const p of [`${process.env.GITHUB_WORKSPACE}/.cola-central/vendored/scripts/credencial-claude.cjs`, `${process.env.GITHUB_WORKSPACE}/scripts/credencial-claude.cjs`]) {
+              try { M = require(p); break; } catch (e) { /* siguiente ubicación */ }
+            }
+            if (!M || typeof M.recuperar !== 'function') { core.warning('credencial-claude.cjs no cargable — sin recuperación de retenidos (fail-open, AP-171).'); return; }
+            try {
+              const modo = M.modo(process.env.CRED_CLAUDE_MODE || '');
+              const presente = M.credencialPresente({ modo, apiKey: process.env.CRED_ANTHROPIC_API_KEY || '', oauthToken: process.env.CRED_CLAUDE_CODE_OAUTH_TOKEN || '' });
+              const propio = Number(process.env.CRED_PROPIO || 0) || null;
+              const r = await M.recuperar({ github, O: { owner: context.repo.owner, repo: context.repo.repo }, core, propio, modo, presente, origen: process.env.CRED_ORIGEN || 'pipeline' });
+              core.info(`credencial-claude: ${r.estado}${r.escalada ? ` (#${r.escalada})` : ''}${r.rearmados.length ? ` · re-armados #${r.rearmados.join(', #')}` : ''}.`);
+            } catch (e) { core.warning(`credencial-claude: recuperación fallida (${e.message}) — el job sigue (fail-open, AP-171).`); }
 
       - name: Excluir los módulos de cola del árbol del Creator
         if: |
@@ -2861,6 +2974,17 @@ jobs:
                 return;
               }
               await github.rest.issues.addLabels({ owner, repo, issue_number, labels: ['stalled'] });
+              // AP-171 (central#509, punto 6): UN aviso por panel por arm. No se publica si ya
+              // hay un `informe-no-publicado` POSTERIOR al último comentario de arm del panel
+              // (mención al agente, `ping-creator` o `audit-rearm-auto`); tras un arm nuevo
+              // puede volver a publicarse una vez. `stalled` se re-asegura igual (idempotente).
+              const ES_ARM = /@claude\b|<!--\s*(?:ping-creator|audit-rearm-auto)\s*-->/;
+              const ES_AVISO = /<!--\s*informe-no-publicado\s*-->/;
+              const ultimoArm = comments.reduce((k, c, i) => (ES_ARM.test(c.body || '') ? i : k), -1);
+              if (comments.some((c, i) => i > ultimoArm && ES_AVISO.test(c.body || ''))) {
+                core.notice(`auditoría #${issue_number}: \`informe-no-publicado\` ya publicado tras el último arm — sin segundo aviso; stalled re-asegurado (AP-171).`);
+                return;
+              }
               const motivo = yaReArmado
                 ? `el panel ya tuvo su re-arm automático (\`audit-rearm-auto\`) y la sesión de retoma tampoco ${incompleto ? 'lo completó' : 'publicó'}`
                 : 'la sesión murió al nacer (firma AP-091: cuota o credencial; re-armarla sería otra sesión NULO)';
