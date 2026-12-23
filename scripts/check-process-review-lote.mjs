@@ -191,6 +191,21 @@ BANCO.push(
     async () => { const w = await guard({ panels: [panel(502)], commentsDown: [502] }); return w.outputs.blocked === 'true'; }],
 );
 
+// ── Prompt del process-reviewer: reloj de los traspasos (AP-175, central#524)
+{
+  const prompt = readFileSync('.github/workflows/process-review.yml', 'utf8');
+  const i3b = prompt.indexOf('3b. RÉGIMEN DE PROPUESTA');
+  const i4 = prompt.indexOf('4. UN COMENTARIO DE RESULTADO POR PANEL');
+  const tramo = i3b >= 0 && i4 > i3b ? prompt.slice(i3b, i4) : '';
+  BANCO.push(
+    ['prompt: el paso 3b consulta los `traspaso-mensual` abiertos de más de 7 días',
+      async () => /gh issue list --label traspaso-mensual --state open/.test(tramo) && /más de 7 días/.test(tramo)],
+    ['prompt: un traspaso vencido que recurre NO abre propuesta y se reporta en el comentario del panel',
+      async () => /NO abras propuesta nueva/.test(tramo) && tramo.includes('`traspaso vencido #N (D días): recurre aquí`')
+        && /UN\s+comentario por lote en el propio traspaso/.test(tramo)],
+  );
+}
+
 let rojos = 0;
 for (const [nombre, caso] of BANCO) {
   let ok = false;

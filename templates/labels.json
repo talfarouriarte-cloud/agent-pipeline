@@ -145,6 +145,11 @@
     "description": "Ruling mensual: el fix vive en el consumidor, no en el central."
   },
   {
+    "name": "traspaso-mensual",
+    "color": "fbca04",
+    "description": "AP-175: punto de la mensual para el consumidor, con DoD por estado. No cuenta para el guard de panel"
+  },
+  {
     "name": "accion:propietario",
     "color": "d93f0b",
     "description": "Ruling mensual: configuración/decisión del propietario, no código."
