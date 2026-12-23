@@ -20,6 +20,10 @@
 //      (`full-pr` tras parciales) y architect.md § 7 (cómo se acusa).
 //  (h) ronda 3 = modo verificación (AP-172, central#506): critic.md define el
 //      modo y conserva las reglas duras de A (`:39` y «Dar LGTM con A en rojo»).
+//  (i) re-arms sin tests antes del push y `ci-rerun` con flanco en E1′ (AP-174,
+//      central#502/#504): watchdog.md (las dos reglas del texto del re-arm) y las
+//      dos filas enmendadas de protocol.md (`watchdog-merge-mecanico-ci` y la
+//      label `ci-rerun`).
 // Además se ejercita a sí mismo: cada literal revertido en memoria tiene que
 // poner el banco ROJO (criterio falsable de la pieza 6).
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
@@ -65,6 +69,16 @@ const VERIFICACION = [
   ['critic', 'Dar LGTM con A en rojo. Nunca.', 'critic.md: nunca LGTM con A en rojo'],
   ['critic', '(en modo verificación, solo el check A sobre cada eslabón; § 3 «Rondas»)', 'critic.md: lint verde en épica, eslabones solo con A en ronda 3'],
   ['critic', 'El check **A** entero, sobre el issue y, en épica, sobre cada eslabón', 'critic.md: alcance de A en modo verificación'],
+];
+
+// (i) AP-174: [clave, literal, descripción].
+const REARM = [
+  ['watchdog', '(i) **Nunca pidas ejecutar tests antes del push.**', 'watchdog.md: re-arm sin tests antes del push'],
+  ['watchdog', '«fix → typecheck → commit → push →\n`node scripts/related-tests.mjs`»', 'watchdog.md: orden de la verificación en el re-arm'],
+  ['watchdog', '(ii) **Nombra el cierre del turno si el árbol\nrescatado ya está en el remoto y solo queda cerrar**', 'watchdog.md: el re-arm nombra el cierre'],
+  ['protocol', '(con `ci-rerun` ya puesta ⇒ `DELETE` + `POST` de `ci-rerun` para dar flanco)', 'protocol.md: fila `watchdog-merge-mecanico-ci`, flanco de `ci-rerun`'],
+  ['protocol', '**Sin `PUT /merge` y sin `DELETE` de `lgtm` ni de `needs-review`** (enmendado por AP-174)', 'protocol.md: fila `watchdog-merge-mecanico-ci`, DELETE acotado'],
+  ['protocol', 'Puesta ya cuando llega E1′ ⇒ se quita y se repone', 'protocol.md: fila de la label `ci-rerun`'],
 ];
 
 const ENCABEZADOS = [
@@ -115,6 +129,10 @@ function comprobar(t) {
   for (const [k, lit, desc] of VERIFICACION) {
     if (!t[k].includes(lit)) fallos.push(`(h) ${desc} — falta «${lit}»`);
   }
+  for (const [k, lit, desc] of REARM) {
+    if (!t[k].includes(lit)) fallos.push(`(i) ${desc} — falta «${lit}»`);
+  }
+  if (t.protocol.includes('con `ci-rerun` ya puesta ⇒ terminal, sin escrituras')) fallos.push('(i) protocol.md conserva el terminal de `ci-rerun` en E1′');
   if (t.auditor.includes('sigue el camino de §4 (`needs-human`')) fallos.push('(f) epic-auditor.md conserva el camino de AP-131 a §4 (`needs-human`)');
   return fallos;
 }
@@ -146,6 +164,8 @@ const MUTACIONES = [
   ...RECTIFICACION.map(([k, lit, desc]) => [`f: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
   ...ESCALADOS.map(([k, lit, desc]) => [`g: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
   ...VERIFICACION.map(([k, lit, desc]) => [`h: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
+  ...REARM.map(([k, lit, desc]) => [`i: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
+  ['i: vuelve el terminal de `ci-rerun`', t => ({ ...t, protocol: t.protocol + '\ncon `ci-rerun` ya puesta ⇒ terminal, sin escrituras\n' })],
   ['f: AP-131 vuelve a §4', t => ({ ...t, auditor: t.auditor + '\nsigue el camino de §4 (`needs-human`, sin correctivo tuyo)\n' })],
 ];
 for (const [nombre, mutar] of MUTACIONES) {
@@ -155,4 +175,4 @@ for (const [nombre, mutar] of MUTACIONES) {
   }
 }
 
-console.log(`check-mandatos verde: ${5 + RECTIFICACION.length + ESCALADOS.length + VERIFICACION.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);
+console.log(`check-mandatos verde: ${5 + RECTIFICACION.length + ESCALADOS.length + VERIFICACION.length + REARM.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);
