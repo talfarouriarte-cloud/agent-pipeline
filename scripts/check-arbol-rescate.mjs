@@ -302,6 +302,26 @@ try {
     const r = runRescate(wt, { pr: '59', snapshot: f });
     check(r.status === 0 && JSON.stringify(remoteFiles(br)) === JSON.stringify(['a.ts', 'nuevo.ts']), `(11) con foto: el WIP lleva lo que tocó la sesión y no el residuo heredado (got ${remoteFiles(br)})`);
   }
+  // AP-177 (central#541): el rescate expone qué hizo (`empujo`, `head`, `pr_previo`)
+  // y no escribe labels; la re-convocatoria es de su step propio.
+  {
+    const noLabels = r => !r.calls.some(c => c[0] === 'api' && /labels/.test(c.join(' ')));
+    const br = 'claude/issue-70-g';
+    const wt = clone(br);
+    sh('echo wf > a.ts && git commit -qam "ci: workflows"', wt);
+    const r = runRescate(wt, { pr: '70', eventIssue: '70' });
+    const sha = sh('git rev-parse HEAD', wt);
+    check(r.status === 0 && r.outputs.empujo === 'true' && r.outputs.pr_previo === 'true' && r.outputs.head === sha && r.outputs.pr === '70' && noLabels(r),
+      `(g) push residual con PR previo ⇒ empujo=true, pr_previo=true, head=${sha.slice(0, 7)} y sin labels (got ${JSON.stringify(r.outputs)})`);
+    const wt2 = clone('claude/issue-71-h');
+    const r2 = runRescate(wt2, { pr: '71', eventIssue: '71' });
+    check(r2.status === 0 && r2.outputs.empujo === 'false' && r2.outputs.pr_previo === 'false' && noLabels(r2), `(h) sin commits que empujar ⇒ empujo=false y sin labels (got ${JSON.stringify(r2.outputs)})`);
+    const wt3 = clone('claude/issue-72-i', { published: false });
+    sh('echo c > a.ts && git commit -qam "ci: algo"', wt3);
+    const r3 = runRescate(wt3, { eventIssue: '72' });
+    check(r3.status === 0 && r3.outputs.empujo === 'true' && r3.outputs.pr_previo === 'false' && has(r3.calls, 'pr', 'create').length === 1 && noLabels(r3),
+      `(i) rama sin PR en la que el rescate abre el PR ⇒ pr_previo=false y sin labels (got ${JSON.stringify(r3.outputs)})`);
+  }
   // 6. Rama fuera de claude/* ⇒ nada.
   {
     const wt = clone('main-local', { published: false });

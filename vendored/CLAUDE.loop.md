@@ -361,7 +361,8 @@ Flujo de los tres momentos:
    obligatorio (`pre-reviewer: no ejecutado — <motivo>` es huella
    válida; si aplicas hallazgos, push + `gh pr edit` + bloque
    nuevo); (b′) `node scripts/related-tests.mjs` (AP-148, enmienda
-   AP-095 §2: acotado a 8 min, va antes de (c)); (c) `gh pr ready`. La verificación cara, si el issue
+   AP-095 §2: acotado a 8 min, va antes de (c)); (c) `gh pr ready`.
+   Si te queda algún commit sin empujar (un push rechazado, típicamente de `.github/workflows/**`), **no** ejecutes `gh pr ready`: el `ready: sí` del bloque basta, y el post-step empuja y marca ready en ese orden (AP-177; el hook `pr-ready-sin-push` lo bloquea). La verificación cara, si el issue
    la exige en sesión, va DESPUÉS, con su salida como comentario.
    La suite completa nunca: los criterios `verificador: CI|Auditor`
    de la DoD los verifica el gate o el Auditor, no tu sesión.

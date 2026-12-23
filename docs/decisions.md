@@ -2639,6 +2639,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 
 **Anotación (2026-12-01, AP-152, append-only).** Además de épicas y sueltos, `epic-merge` mergea una tercera clase en los consumidores con la clave `ley`: el PR del ADR con su ley (camino `ley`, sin issue, sin Reviewer de código y sin CI de producto). Respeta `automerge: false` (merge humano) y `[NEEDS-HUMAN]` vía `human-needed` como los demás.
 
+> **Enmienda (2026-12-23, AP-177, central#541) al paso (c).** Si al Creator le queda algún commit sin empujar (típicamente `.github/workflows/**`, que su credencial no puede empujar), no ejecuta `gh pr ready`: el `ready: sí` del bloque basta, y el post-step empuja y después marca ready. Lo bloquea el hook `pr-ready-sin-push`.
+
 ## AP-096 — Guard de horneado de invariantes extendido a todo `correctivo` (sueltos incluidos), plantilla del correctivo del Auditor con `pre-épica:` verbatim y dry-run horneado por architect-resolve como camino ordinario (2026-09-30)
 
 **Contexto.** Ruling mensual 2026-09-29/30 (cola, posición 7) sobre central#260, que funde #255 y #227. (1) #260: el guard `sin-invariantes-stall` (AP-021) y su hermano `dry-run-ausente-stall` (AP-029) solo miraban el primer eslabón de una `epica`. Para los sueltos, «invariantes declarados o exención declarada» era memoria de sesión del Architect: 6 sueltos `correctivo` de asesoramiento-financiero (#2287, #2292, #2316, #2340, #2347, #2352) llegaron al Creator sin bloque ni `invariantes-na`, uno de ellos tras el compromiso explícito del Architect en #2294. El Auditor infería qué ejecutar del ADR o de la DoD en vez de leerlo declarado (principio 1 de `protocol.md`). (2) #255: el Auditor horneó el correctivo asesoramiento-financiero#2305 con el bloque completo y el dry-run ejecutado, pero bajo el token `pre-correctivo:`; el guard lo paró 20 s después del arm. `epic-auditor.md` §5 no nombraba el token y la fila `pre-épica:` de `protocol.md` solo declaraba emisor al Architect. (3) #227: 2/2 épicas post-AP-029 de ese consumidor llegaron al arm sin líneas `pre-épica:` porque el Architect diseña en chat sin poder ejecutar el dry-run; architect-resolve las horneó en 13-31 min cada vez.
@@ -4550,6 +4552,8 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 
 **Fecha.** 2026-12-01.
 
+> **Enmienda (2026-12-23, AP-177, central#541).** Caso que AP-162 no cubría: el `gh pr ready` dentro de la sesión convoca al Reviewer y el push residual de workflows llega después de que su job haya leído el head. Lo cierran el hook `pr-ready-sin-push` y la re-convocatoria del post-step «Re-convocar al Reviewer tras el push residual».
+
 ## AP-163 — Un veredicto que cita el marcador de rectificación en vuelo cuenta como veredicto, y la espera sin veredicto deja de ser silenciosa; enmienda AP-125 (definición de «consumida») y AP-055 (2026-12-04)
 
 **Contexto.** central#494, P0 declarada por el propietario. Ruling de la revisión mensual del 2026-12-04, fuera de ciclo, posición 42 (crítica: LGTM en la ronda 1). En asesoramiento#4587, `epic-merge` avisó de la rectificación `ADR-384·R·2` y re-convocó al Reviewer (AP-055/AP-125). El Reviewer dio LGTM y copió en él el marcador literal. `consumida` tomaba como «el marcador» el **último** comentario que lo contenía, que pasó a ser el propio LGTM, y detrás no había veredicto: `false`. La rama `sinVeredicto` del gate ponía `estado:esperando-reviewer`, escribía el diag y salía, sin re-convocar ni `stalled`. El PR, con CI verde y LGTM vigente, quedó parado hasta que el Architect del consumidor re-convocó a mano (20 min, una sesión extra del Reviewer).
@@ -4929,5 +4933,42 @@ El PR citaba `AP-166` para este registro; ese número lo tomó central#529 (rol 
 **Términos de AP-099.** (b) minutos de CI y esperas del loop por CI en el consumidor (el CI dura lo que su shard más lento); (a) CI rojos por timeout de un shard. Par de calidad: no aplica a la calidad del código; se vigila que el PR semanal no rompa el CI del consumidor.
 
 **Criterio falsable (mensual de enero, asesoramiento).** Cada lunes, o hay PR `steward/duraciones-*` o el aviso de «no caducado» con sus cifras; el fichero de duraciones cubre ≥ 95 % de los ficheros de test tras cada refresco; 0 shards del CI muertos por timeout.
+
+**Fecha.** 2026-12-23.
+
+## AP-177 — No se marca el PR `ready` con commits sin empujar, y el push residual re-convoca al Reviewer en contexto issue; enmienda AP-095 (paso (c)) y AP-162 (2026-12-23)
+
+**Contexto.** central#541. Ruling de la revisión mensual del 2026-12-23, fuera de ciclo, posición 56, corregido tras las rondas 1 y 2 del Critic, LGTM en la ronda 3. En el central la App de la sesión no puede empujar `.github/workflows/**`: ese commit queda en local y lo empuja el step `rescate` («Push residual con token de workflows (post-sesión)») al acabar la sesión. El paso (c) de AP-095 toleraba que el Creator hiciera `gh pr ready` en sesión. Con un commit sin empujar, ese `ready` convocaba al Reviewer sobre un head al que le faltaba el commit. Su `lgtm` se materializaba sobre el head viejo y `epic-merge` respondía «LGTM no vigente» (AP-139). Pasó en los PRs #538 y #540, dos de dos PRs con workflows el 2026-12-23, y los dos quedaron parados hasta que alguien re-convocó a mano. AP-162 no lo cubre: el push llega después de que el Reviewer haya arrancado.
+
+**Decisión.**
+1. **Hook `pr-ready-sin-push`** (`vendored/claude/hooks/pr-ready-sin-push.sh`, `PreToolUse` de `Bash` junto a `pr-polarity`). Ante `gh pr ready` sin `--undo`, con la detección anclada a inicio de segmento de AP-057, hace `git fetch` de la rama (tope de 20 s) y cuenta `origin/<rama>..HEAD`. Con 1 commit o más bloquea (`exit 2`) con el mensaje del ruling, que nombra el recuento. Con 0 deja pasar. Es fail-open: sin rama, sin remoto, `fetch` fallido o cualquier error ⇒ `exit 0`. Límite aceptado: en un turno nacido de un PR que sigue en draft nadie materializa el `ready: sí`, y ese PR sale de draft por el backstop del Watchdog (AP-047).
+2. **El rescate dice qué hizo.** El step `rescate` expone tres outputs nuevos: `empujo` (el head remoto de la rama cambió en el step), `head` (SHA de 40) y `pr_previo` (el PR ya existía antes del step). Además, `pr` sale en todo push, no solo con WIP. El step no escribe labels por esto.
+3. **Step «Re-convocar al Reviewer tras el push residual (AP-177)»** (`github-script`, `continue-on-error`), justo después de open-review-failsafe y antes de creator-escalated. Actúa solo si se cumplen todas estas condiciones:
+   - el run nació de un issue;
+   - `empujo` y `pr_previo` valen `true` y `wip` no;
+   - el PR está abierto y no está en draft;
+   - open-review-failsafe no convocó en el mismo job (output nuevo `convoco` de ese step, con `id: open_review_failsafe`);
+   - no hay escalada fresca del Creator, con el criterio de AP-136 §3 (`escaladaFresca` + `cedeAnteEscalada` de `escalada-creator.cjs`, en la misma ventana que open-review-failsafe). Si el módulo no carga, no convoca (fail-closed);
+   - no existe ya un comentario `<!-- residual-push-reconvoca: <sha> -->` para ese SHA.
+   Acción: con el PAT, `DELETE` de `needs-review` (404 tolerado) y `POST`; después, un comentario de una línea con el marcador. Un fallo de la API deja `core.warning` y el step no falla.
+4. **Mandato.** `creator.md` (paso (c)) y `CLAUDE.loop.md` (su descripción de (c)) llevan la misma frase: «Si te queda algún commit sin empujar […], **no** ejecutes `gh pr ready`: el `ready: sí` del bloque basta, y el post-step empuja y marca ready en ese orden».
+5. **`protocol.md`**: fila `residual-push-reconvoca` (es rastro y dedupe; nadie la lee como estado).
+6. **Banco.**
+   - `scripts/check-hooks.mjs`, banco `pr-ready-sin-push`: casos (a)–(f), más la cita no invocada y la rama sin remota.
+   - `scripts/check-arbol-rescate.mjs`: (g)–(i), los outputs del rescate sin labels.
+   - `scripts/check-reconvoca-residual.mjs` (colgado de `check-embedded-js.mjs`): (j)–(s), más (t) open-review-failsafe ya convocó, (u) fallos de la API y (v) head vacío.
+   - `scripts/check-mandatos.mjs` (j): los dos literales y la fila de `protocol.md`, cada uno con su mutación roja.
+
+**Enmiendas.** AP-095 (paso (c)) y AP-162 (el caso que no cubría). Anotadas en línea. AP-136 no se enmienda: se cumple.
+
+**Decisiones del Creator declaradas.**
+- *Cesión ante open-review-failsafe.* El ruling no la nombra. Sin ella, en un PR ya `ready` antes de la sesión, sin run del Reviewer en la ventana, convocarían los dos steps sobre el mismo head. Para que el nuevo pueda leerlo, open-review-failsafe gana un `id` y el output `convoco`. No cambia su lógica ni el orden de los steps.
+- *PR cerrado* entre el rescate y el step ⇒ nada.
+
+**Qué NO.** No se cancela el run del Reviewer que ya esté en vuelo sobre el head viejo: su `lgtm` no vale para el head nuevo (AP-139) y la re-convocatoria lo sustituye. No cambia el orden de los post-steps existentes ni la materialización de `ready: sí`. No se da a la sesión permiso para empujar workflows. La superficie `workflow_call` no cambia.
+
+**Términos de AP-099.** (b) sesiones REDUNDANTES del Reviewer en PRs que tocan workflows; (a) re-convocatorias a mano. Par de calidad: PRs mergeados con un `lgtm` de un head que no es el final (debe seguir en 0: lo impide AP-139).
+
+**Criterio falsable (mensual de enero, central y consumidores).** 0 diagnósticos «LGTM no vigente» de `epic-merge` cuyo head nuevo sea un push residual posterior al `ready`; 0 re-convocatorias manuales por esa causa (base: 2 de 2 PRs con workflows el 2026-12-23 tarde).
 
 **Fecha.** 2026-12-23.
