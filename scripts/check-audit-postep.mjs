@@ -229,6 +229,22 @@ const BANCO_AP161 = [
 ];
 BANCO.push(...BANCO_AP161);
 
+// AP-171 (central#509, punto 6; caso (j) del ruling): un `informe-no-publicado`
+// por panel por arm. Dos sesiones sin informe con un solo arm ⇒ un aviso; con un
+// arm entre medias ⇒ dos. `stalled` se re-asegura siempre.
+const AVISO = { body: '**claude-code · post-step de auditoría**: sin informe. Escalado vía `stalled`.\n\n<!-- informe-no-publicado -->' };
+const ARM_HUMANO = { body: '@claude retoma la auditoría' };
+const stallSinAviso = r => !r.rearm && r.stalled && !r.noPublicado && !r.published;
+const BANCO_AP171 = [
+  ['AP-171 (j) [re-arm, aviso] y otra sesión sin informe ⇒ stalled sin segundo aviso',
+    { comments: [TALLA_PRE, REARM, AVISO] }, stallSinAviso],
+  ['AP-171 (j-bis) [re-arm, aviso, arm humano] y otra sesión sin informe ⇒ segundo aviso',
+    { comments: [TALLA_PRE, REARM, AVISO, ARM_HUMANO] }, soloStall],
+  ['AP-171 (j-ter) kind=instant con aviso ya publicado tras el último arm ⇒ sin segundo aviso',
+    { comments: [ARM_HUMANO, TALLA_PRE, AVISO], kind: 'instant' }, stallSinAviso],
+];
+BANCO.push(...BANCO_AP171);
+
 const rojos = [];
 for (const [nombre, input, ok] of BANCO) {
   let r;
@@ -260,6 +276,17 @@ try {
   if (fuga.length) rojos.push(`(i)/AP-161 (g) un comentario del post-step casa el detector: ${JSON.stringify(fuga)}`);
 } catch (e) { rojos.push(`cadena: excepción ${e.message}`); }
 
+// AP-171 (j) en cadena: dos sesiones sin informe tras un solo arm ⇒ un aviso en total.
+try {
+  const base = [TALLA_PRE, REARM];
+  const s1 = await caso({ comments: base });
+  const s2 = await caso({ comments: [...base, ...s1.comments.map(body => ({ body }))] });
+  const avisos = [...s1.comments, ...s2.comments].filter(c => /<!--\s*informe-no-publicado\s*-->/.test(c)).length;
+  if (avisos !== 1 || !s2.stalled) rojos.push(`AP-171 (j) cadena: dos sesiones y un arm debían dar 1 aviso: dieron ${avisos} (${JSON.stringify(s2)})`);
+  const s3 = await caso({ comments: [...base, ...s1.comments.map(body => ({ body })), ARM_HUMANO] });
+  if (!s3.noPublicado) rojos.push(`AP-171 (j) cadena: con un arm entre medias debía publicarse el segundo aviso (${JSON.stringify(s3)})`);
+} catch (e) { rojos.push(`AP-171 (j) cadena: excepción ${e.message}`); }
+
 // AP-160 (j): dos runs en el post-step a la vez sobre el mismo estado ⇒ exactamente uno actúa.
 try {
   const actua = r => r.comments.length > 0 || r.labels.length > 0;
@@ -282,4 +309,4 @@ try {
 } catch (e) { rojos.push(`AP-160 (j): excepción ${e.message}`); }
 
 if (rojos.length) { console.error('CHECK-AUDIT-POSTEP ROJO:'); rojos.forEach(e => console.error('  - ' + e)); process.exit(1); }
-console.log(`check-audit-postep verde: ${BANCO.length} casos + 5 de cadena + 2 de concurrencia del post-step de auditoría (AP-127, AP-160, AP-161).`);
+console.log(`check-audit-postep verde: ${BANCO.length} casos + 6 de cadena + 2 de concurrencia del post-step de auditoría (AP-127, AP-160, AP-161, AP-171).`);
