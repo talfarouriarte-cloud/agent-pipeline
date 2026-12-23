@@ -59,9 +59,13 @@
 # REGENERADO por AP-122 (central#343/#285): el bloque AP-038 se movió delante
 # del Gate 0; el contenido del parche es el mismo, re-anclado al árbol nuevo.
 #
-# verificado-contra: 8ae4089ba3348f34a1d8f3899cd7066b81324a7f
+# REGENERADO por AP-166 (central#516): el bloque AP-038 llama ahora a
+# `doble-rebote.cjs` y el contexto del hunk cambió; el contenido del parche es
+# el mismo, re-anclado al árbol nuevo.
+#
+# verificado-contra: 547c0bd907f29b725e59e2d4365576b40f610991
 diff --git a/.github/workflows/self-watchdog.yml b/.github/workflows/self-watchdog.yml
-index f88cf97..c03cd62 100644
+index f544fe5..d82933e 100644
 --- a/.github/workflows/self-watchdog.yml
 +++ b/.github/workflows/self-watchdog.yml
 @@ -47,9 +47,16 @@ jobs:
@@ -85,7 +89,7 @@ index f88cf97..c03cd62 100644
        # AP-058: merge humano en el central (AP-012, espejo de
        # `automerge: false` en self-epic-merge) — LGTM+gates verdes+abierto
 diff --git a/.github/workflows/watchdog.yml b/.github/workflows/watchdog.yml
-index bf467b6..2994158 100644
+index 3cdacca..882a0a4 100644
 --- a/.github/workflows/watchdog.yml
 +++ b/.github/workflows/watchdog.yml
 @@ -126,7 +126,12 @@ on:
@@ -102,7 +106,7 @@ index bf467b6..2994158 100644
          type: string
          default: "pause-agents,human-needed,auditoria,process-proposal,registro-decisiones"
      secrets:
-@@ -533,6 +538,32 @@ jobs:
+@@ -560,6 +565,32 @@ jobs:
              const SKIP_LABELS = (process.env.IN_SKIP_LABELS || '').split(',').map(x => x.trim()).filter(Boolean);
              const skip = labels => labels.some(l => SKIP_LABELS.includes(l.name));
              const { data: prs } = await github.rest.pulls.list({ ...O, state: 'open', per_page: 50 });
@@ -135,16 +139,16 @@ index bf467b6..2994158 100644
              // ── Re-derivación por ESTADO de la señal `stalled` (AP-038).
              // El camino por evento (labeled=stalled ⇒ anomalía directa, arriba)
              // solo existe en el PAYLOAD de su run — y la concurrency global del
-@@ -556,7 +587,7 @@ jobs:
+@@ -583,7 +614,7 @@ jobs:
                  state: 'open', labels: 'stalled', per_page: 30 });
                for (const it of stIss) {
                  if (it.pull_request) continue;             // PRs: los cubre el bloque de PRs abajo
 -                if (skip(it.labels)) continue;
 +                if (hardStallSkip(it.labels)) continue;    // AP-086: solo kill-switch duro, NO skip_labels (ver arriba)
                  if (anomalies.some(a => a.number === it.number)) continue;
-                 const { data: cs } = await github.rest.issues.listComments({ ...O, issue_number: it.number, per_page: 100 });
-                 const autos = cs.filter(c => (c.body || '').includes('<!-- autonomous-decision -->')).length;
-@@ -573,7 +604,7 @@ jobs:
+                 // AP-166: mismo criterio que el camino por evento. La guarda del
+                 // cortacircuito ya publicado mira solo los POSTERIORES al último
+@@ -602,7 +633,7 @@ jobs:
                  }
                }
                for (const pr of prs.filter(p => p.labels?.some(l => l.name === 'stalled'))) {
