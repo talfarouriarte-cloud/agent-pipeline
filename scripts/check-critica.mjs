@@ -510,6 +510,7 @@ const sinDueno = (pend, { origen = 'manual', ronda = 1, caso = 'lgtm', hallazgos
   const prompt = need(steps.find((s) => s.id === 'critic'), 'critic/Run critic').with.prompt;
   check(/^\s*modo: \$\{\{ steps\.ronda\.outputs\.modo \}\}$/m.test(prompt), '(AP-172 c) costura: el prompt de «Run critic» pasa `steps.ronda.outputs.modo`');
   check(/Con `modo: completa`: aplica la checklist A–I/.test(prompt) && /Con `modo: verificacion`/.test(prompt), '(AP-172 c) costura: el punto 2 del prompt condiciona la checklist al modo');
+  check(/con la tabla entera, salvo con\s+`modo: verificacion`: solo A\)/.test(prompt), '(AP-172 c) costura: el punto 6 del prompt limita los eslabones de épica a A en modo verificación');
 }
 
 if (fallos) { console.error(`CHECK-CRITICA ROJO: ${fallos} caso(s).`); process.exit(1); }

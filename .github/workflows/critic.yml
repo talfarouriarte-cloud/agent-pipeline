@@ -258,7 +258,8 @@ jobs:
                recorres B–S en busca de hallazgos nuevos; sigue el mandato
                § 3 «Rondas» (modo verificación): solo compruebas si cada
                bloqueante de tu ronda 2 está resuelto en el objeto, más el
-               check A entero y los rojos del lint (punto 6). Un hallazgo sin
+               check A entero (en épica, también sobre cada eslabón) y los
+               rojos del lint (punto 6). Un hallazgo sin
                ancla textual no existe. La ausencia del bloque de invariantes
                (A) es bloqueante SIEMPRE, en los dos modos.
             3. Publica UN comentario (§ 3) con la cabecera
@@ -281,7 +282,8 @@ jobs:
                ningún texto; si tienes que nombrarla, escribe «arroba + claude».
             6. lint (AP-159, mandato § 1 «Lint del body»): `verde` ⇒ no
                re-verificas R1–R3 en el body del issue (en épica, los
-               eslabones sí, con la tabla entera); `rojos-sin-corregir` ⇒
+               eslabones sí, con la tabla entera, salvo con
+               `modo: verificacion`: solo A); `rojos-sin-corregir` ⇒
                evalúas cada rojo de abajo con tu tabla: el que confirmes es
                bloqueante (R1/R2 con A, R3 con S), el falso lo dices con su
                motivo y no bloquea; `no-ejecutado` ⇒ evalúas la forma como hoy.

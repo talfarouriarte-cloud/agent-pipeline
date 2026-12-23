@@ -63,6 +63,8 @@ const VERIFICACION = [
   ['critic', 'en un issue `mensual:aprobada`, el **último comentario de ruling** (AP-121), no el body', 'critic.md: objeto en un ruling'],
   ['critic', 'Regla dura: su ausencia es hallazgo bloqueante siempre, sin juicio.', 'critic.md:39 regla dura de A'],
   ['critic', 'Dar LGTM con A en rojo. Nunca.', 'critic.md: nunca LGTM con A en rojo'],
+  ['critic', '(en modo verificación, solo el check A sobre cada eslabón; § 3 «Rondas»)', 'critic.md: lint verde en épica, eslabones solo con A en ronda 3'],
+  ['critic', 'El check **A** entero, sobre el issue y, en épica, sobre cada eslabón', 'critic.md: alcance de A en modo verificación'],
 ];
 
 const ENCABEZADOS = [
