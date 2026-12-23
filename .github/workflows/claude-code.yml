@@ -515,6 +515,10 @@ jobs:
       # `ley-gate-copia` de `vendored/scripts/ley-gate.cjs`; banco
       # `scripts/check-ley-gate.mjs` + casos (k)–(m) de `check-critica.mjs`.
       # Fallo de lectura ⇒ arma (fail-open). La vuelta la hace el Watchdog.
+      # AP-170 (central#514): con `critica:lgtm`/`critica-na`, el gate lee los
+      # comentarios y retiene CUALQUIER arm (sin abrir ronda) mientras el último
+      # `critica-pendientes-sin-dueno` liste un escalado [E] sin acuse; lo
+      # re-emite el step post-architect de watchdog.yml tras el acuse.
       - name: Check crítica previa al arm (issues only, AP-116)
         id: check_critica
         if: |
@@ -561,15 +565,80 @@ jobs:
             // PRIMERA línea no vacía del body (regla posicional AP-011).
             const esCorrectivoAuditor = (labels, issueBody) => labels.includes('correctivo')
               && /^\s*<!--\s*correctivo-auditor(?::\s*#?\d+)?\s*-->[ \t]*$/m.test((String(issueBody || '').split('\n').find((l) => l.trim()) || ''));
+            // Pendientes del Critic con dueño antes del arm (AP-170, central#514). El
+            // Critic declara cada hallazgo [E] en línea propia de su comentario de ronda
+            // (`critica-pendiente: escalado <ADR·§>`); un comentario de confianza
+            // posterior lo acusa (`critica-pendiente-resuelto: escalado <ADR·§>`). Solo
+            // cuenta la lista del ÚLTIMO comentario de crítica; la comparación del texto
+            // ignora los espacios. Marcadores fuera de código y en línea propia.
+            const CRITICA_RONDA_RE = /^[ \t]*<!--\s*critica:\s*ronda=\d\s+veredicto=(?:bloqueante|lgtm)\s*-->[ \t]*$/m;
+            const CRITICA_PENDIENTE_RE = /^[ \t]*<!--\s*critica-pendiente:\s*(escalado)\s+([^>]*?)\s*-->[ \t]*$/gm;
+            const CRITICA_ACUSE_RE = /^[ \t]*<!--\s*critica-pendiente-resuelto:\s*(escalado)\s+([^>]*?)\s*-->[ \t]*$/gm;
+            const CRITICA_SIN_DUENO_RE = /^[ \t]*<!--\s*critica-pendientes-sin-dueno\s*-->[ \t]*$/m;
+            const critDeConfianza = (c) => CRITICA_TRUSTED.has(c && c.author_association);
+            const critClave = (tipo, texto) => `${tipo} ${String(texto || '').replace(/\s+/g, '')}`;
+            const critPendientesDe = (body) => {
+              const vistos = new Set();
+              return [...critDespojar(body).matchAll(CRITICA_PENDIENTE_RE)]
+                .map((m) => ({ tipo: m[1], texto: m[2].trim(), clave: critClave(m[1], m[2]) }))
+                .filter((p) => !vistos.has(p.clave) && vistos.add(p.clave));
+            };
+            // Índice del último comentario de crítica (marcador de ronda, de confianza), o -1.
+            const critUltimaCritica = (cs) => {
+              let idx = -1;
+              (cs || []).forEach((c, i) => { if (critDeConfianza(c) && CRITICA_RONDA_RE.test(critDespojar(c.body))) idx = i; });
+              return idx;
+            };
+            // Claves acusadas en comentarios de confianza posteriores a `desde`.
+            const critAcusados = (cs, desde) => {
+              const ok = new Set();
+              (cs || []).forEach((c, i) => {
+                if (i <= desde || !critDeConfianza(c)) return;
+                for (const m of critDespojar(c.body).matchAll(CRITICA_ACUSE_RE)) ok.add(critClave(m[1], m[2]));
+              });
+              return ok;
+            };
+            // Pendientes del último comentario de crítica sin acuse posterior ⇒ lista.
+            const pendientesSinAcuse = (comentarios) => {
+              const cs = comentarios || [];
+              const idx = critUltimaCritica(cs);
+              if (idx < 0) return [];
+              const ok = critAcusados(cs, idx);
+              return critPendientesDe(cs[idx].body).filter((p) => !ok.has(p.clave));
+            };
+            // Último comentario `critica-pendientes-sin-dueno` (post-step de critic.yml),
+            // posterior al último comentario de crítica: { idx, listados, pendientes }
+            // (`pendientes` = los listados sin acuse), o null. Uno anterior a una crítica
+            // nueva ya no cuenta: el post-step de esa crítica decide otra vez.
+            const pendientesSinDueno = (comentarios) => {
+              const cs = comentarios || [];
+              const desde = critUltimaCritica(cs);
+              let idx = -1;
+              cs.forEach((c, i) => { if (i > desde && critDeConfianza(c) && CRITICA_SIN_DUENO_RE.test(critDespojar(c.body))) idx = i; });
+              if (idx < 0) return null;
+              const listados = critPendientesDe(cs[idx].body);
+              const ok = critAcusados(cs, desde);
+              return { idx, listados, pendientes: listados.filter((p) => !ok.has(p.clave)) };
+            };
             // Exenciones del gate AP-116, en este orden (AP-128 pieza 2(c)). `exento`
             // ⇒ el arm continúa. Si no, `mecanico` dice si el arm entrante es un re-arm
-            // mecánico retenido con la crítica en curso (no abre ronda).
-            const exencionGate = (labels, armBody, issueBody) => {
+            // mecánico retenido con la crítica en curso (no abre ronda), y `pendientes`
+            // (AP-170) los escalados sin acuse del comentario `critica-pendientes-sin-dueno`
+            // por los que se retiene un arm que la crítica ya liberó (no abre ronda, sea
+            // cual sea el origen). Sin ese comentario, `critica:lgtm` y `critica-na` pasan
+            // como antes (fail-open AP-117 y override humano).
+            const exencionGate = (labels, armBody, issueBody, comentarios = []) => {
               const origen = origenArm(armBody);
               const enCurso = CRITICA_EN_CURSO.some((n) => labels.includes(n));
-              const r = (exento, motivo) => ({ exento, motivo, origen, mecanico: !exento && origen !== 'manual' && enCurso });
+              const r = (exento, motivo, pendientes = []) => ({ exento, motivo, origen, mecanico: !exento && origen !== 'manual' && enCurso, pendientes });
+              const auditoria = ['auditoria', 'auditoria-completa'].some((n) => labels.includes(n));
+              const liberado = labels.includes('critica:lgtm') || labels.includes('critica-na');
+              if (liberado && !auditoria && origen !== 'epic-partial-relaunch' && !esCorrectivoAuditor(labels, issueBody)) {
+                const sd = pendientesSinDueno(comentarios);
+                if (sd && sd.pendientes.length) return r(false, 'pendientes-sin-dueno', sd.pendientes);
+              }
               if (labels.includes('critica:lgtm')) return r(true, 'critica:lgtm');
-              if (['auditoria', 'auditoria-completa'].some((n) => labels.includes(n))) return r(true, 'auditoria');
+              if (auditoria) return r(true, 'auditoria');
               if (labels.includes('critica-na')) return r(true, 'critica-na');
               if (esCorrectivoAuditor(labels, issueBody)) return r(true, 'correctivo-auditor');
               if (origen === 'epic-partial-relaunch') return r(true, 'epic-partial-relaunch');
@@ -688,8 +757,27 @@ jobs:
             // re-arms mecánicos solo SIN crítica en curso: la label niega la
             // exención (asesoramiento#3291: un `watchdog-rearm` pasó con
             // `critica:hallazgos` y armó sin ronda 2).
+            // AP-170 (central#514): con la crítica ya liberada, los comentarios
+            // del issue dicen si hay escalados [E] sin dueño
+            // (`critica-pendientes-sin-dueno` con pendientes sin acuse). Solo se
+            // leen con `critica:lgtm` o `critica-na`; lectura fallida ⇒ sin
+            // comentarios ⇒ pasa como antes (fail-open).
             const armBody = String(context.payload.comment?.body || '');
-            const ex = exencionGate(labels, armBody, issue.body || '');
+            let csGate = [];
+            if (['critica:lgtm', 'critica-na'].some(n => labels.includes(n))) {
+              try { csGate = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: issue.number, per_page: 100 }); }
+              catch (e) { core.warning(`gate de crítica: comentarios ilegibles (${e.message}) — sin comprobar escalados sin dueño, fail-open (AP-170).`); }
+            }
+            const ex = exencionGate(labels, armBody, issue.body || '', csGate);
+            if (ex.pendientes.length) {
+              // Retención sin abrir ronda (ni `critica:pendiente`), antes de
+              // `serial-activo` y de encolar. La re-emisión, tras el acuse, es del
+              // step post-architect de watchdog.yml (o del Architect de chat).
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
+                body: `**claude-code · gate de crítica (AP-116, AP-170)**: la crítica liberó el arm, pero quedan escalados [E] sin acuse (${ex.pendientes.map(p => `\`${p.tipo} ${p.texto}\``).join(', ')}): arm retenido (\`${ex.origen}\`). Se re-emite cuando todos tengan su \`critica-pendiente-resuelto\` (\`critica-pendientes-sin-dueno\`).\n\n<!-- critica-gate -->\n<!-- arm-retenido: ${ex.origen} -->` });
+              core.notice(`gate de crítica: ${ex.pendientes.length} escalado(s) sin acuse — arm retenido (${ex.origen}, AP-170).`);
+              core.setOutput('blocked', 'true'); return;
+            }
             if (ex.exento) {
               core.notice(`gate de crítica: exento (${ex.motivo}).`);
               // AP-150 (central#471): puerta de ley DETRÁS de cualquier pase de la

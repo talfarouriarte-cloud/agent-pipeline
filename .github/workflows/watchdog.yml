@@ -2885,6 +2885,51 @@ jobs:
               core.warning(`#${n}: ping-creator sin mención de arm — arm materializado.`);
             }
 
+      - name: Re-emitir el arm tras el acuse de los escalados (post-architect, AP-170)
+        # AP-170 (central#514): el post-step de critic.yml no arma un issue cuya
+        # crítica deja escalados [E] sin acuse: publica
+        # `critica-pendientes-sin-dueno` y pone `stalled`. architect-resolve
+        # acusa cada uno (`critica-pendiente-resuelto`) y NO arma. Este step,
+        # con el PAT (el arm debe disparar), recorre los issues donde la sesión
+        # publicó un acuse en la ventana y, si `reemisionTrasAcuse` (módulo
+        # grafteado `scripts/critica.cjs`) ve todos acusados y ningún arm
+        # posterior no retenido, quita `stalled` y re-emite el arm con
+        # `textoReemision` (origen guardado + `arm-reemitido`: no gasta cap).
+        # Holds ⇒ nada. Sin módulo ⇒ warning y nada (fail-open anunciado).
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            let C;
+            try { C = require(`${process.env.GITHUB_WORKSPACE}/scripts/critica.cjs`); }
+            catch (e) { core.warning(`re-emisión tras acuse: critica.cjs no injertado (${e.message}) — sin re-emisión en esta corrida (AP-170).`); return; }
+            if (typeof C.reemisionTrasAcuse !== 'function') { core.warning('re-emisión tras acuse: critica.cjs sin reemisionTrasAcuse — sin re-emisión (AP-170).'); return; }
+            const since = new Date(Date.now() - 40 * 60 * 1000).toISOString();
+            const { data: recientes } = await github.rest.issues.listCommentsForRepo({
+              owner, repo, since, per_page: 100, sort: 'created', direction: 'asc' });
+            const nums = [...new Set(recientes
+              .filter(c => /critica-pendiente-resuelto/.test(c.body || ''))
+              .map(c => Number((c.issue_url || '').split('/').pop())).filter(Boolean))];
+            for (const n of nums) {
+              try {
+                const { data: iss } = await github.rest.issues.get({ owner, repo, issue_number: n });
+                if (iss.pull_request || iss.state !== 'open') continue;
+                const labels = (iss.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+                const hold = C.HOLDS.filter(h => labels.includes(h));
+                if (hold.length) { core.notice(`#${n}: escalados acusados con hold (${hold.join(', ')}) — sin re-emisión.`); continue; }
+                const cs = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: n, per_page: 100 });
+                const plan = C.reemisionTrasAcuse(cs);
+                if (!plan) continue;
+                if (labels.includes('stalled')) await github.rest.issues.removeLabel({ owner, repo, issue_number: n, name: 'stalled' }).catch(() => {});
+                if (!plan.arm) { core.notice(`#${n}: escalados acusados, sin arm retenido que re-emitir — stalled fuera.`); continue; }
+                await github.rest.issues.createComment({ owner, repo, issue_number: n,
+                  body: C.textoReemision({ ...plan.arm, aps: 'AP-128, AP-170', tras: 'acuse' }) });
+                core.notice(`#${n}: escalados acusados ⇒ stalled fuera y arm re-emitido (origen ${plan.arm.origen}, AP-170).`);
+              } catch (e) { core.warning(`re-emisión tras acuse #${n}: ${e.message}`); }
+            }
+
       # ── Terminal por presupuesto DECLARADO del resolver (AP-092, central#247) ──
       # Una muerte por `error_max_turns` del resolver solo se veía abriendo el log
       # del job (aud. finplan#2276/#2289 la reconstruyeron a mano), y el run
@@ -2909,7 +2954,9 @@ jobs:
       # del stub serializa los Watchdogs y los post-steps que escriben con el
       # GITHUB_TOKEN salen como bot. El único post-step previo con el PAT
       # (`ping-creator-materializado`, arriba) solo escribe donde la sesión YA
-      # publicó un `ping-creator`, así que no fabrica un Δ que no existiera.
+      # publicó un `ping-creator`, así que no fabrica un Δ que no existiera
+      # (la re-emisión tras el acuse de AP-170 tampoco: escribe sin
+      # `watchdog-capa`, solo donde la sesión acusó).
       # Va DESPUÉS de ese step y antes de la firma de flota para no mover el
       # contexto de los parches pendientes de AP-064/AP-077 (check-patches).
       - name: Terminal por presupuesto del resolver (AP-092)

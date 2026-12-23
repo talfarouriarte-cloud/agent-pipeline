@@ -319,6 +319,9 @@ jobs:
       # `arm-reemitido` (el Watchdog no lo cuenta como re-arm nuevo). Sin
       # `arm-retenido` ⇒ sin arm. Holds (`pause-agents`, `pausa-cola`,
       # `human-needed`) ⇒ labels sí, arm no. Banco: scripts/check-critica.mjs.
+      # AP-170: con escalados [E] de la última crítica sin acuse, ni lgtm ni r3
+      # arman: `critica-pendientes-sin-dueno` + `stalled` (architect-resolve
+      # acusa; la re-emisión es del step post-architect de watchdog.yml).
       - name: Verificación de presencia del resultado
         if: always() && steps.ronda.outputs.run == 'true' && steps.lint.outputs.bloquea != 'true'
         uses: actions/github-script@v7
@@ -366,6 +369,21 @@ jobs:
             // AP-121: un ruling de la cola mensual solo lo arma la cola.
             if (labels.includes('mensual:aprobada')) { core.notice('mensual:aprobada: el arm es de self-mensual-queue (AP-121). Sin arm.'); return; }
             const ret = C.armRetenido(cs);
+            // AP-170 (central#514): escalados [E] de la última crítica sin acuse ⇒
+            // en vez del arm, comentario `critica-pendientes-sin-dueno` (guarda
+            // origen, ronda, caso y hallazgos de ronda 3) y `stalled` (por PAT:
+            // su `labeled` convoca a architect-resolve). Comentario ANTES que la
+            // label: el resolver lo lee. Sin veredicto (fail-open AP-117) no
+            // aplica: arma como siempre.
+            const pend = v ? C.pendientesSinAcuse(cs) : [];
+            if (pend.length) {
+              const hall = plan.caso === 'ronda3' ? C.hallazgosAbiertos(v.comentario.body) : [];
+              await github.rest.issues.createComment({ ...O, issue_number: num,
+                body: C.textoSinDueno({ pendientes: pend, origen: ret ? ret.origen : 'ninguno', ronda, caso: plan.caso, cierre: plan.cierre, hallazgos: hall }, process.env.RUN_URL) });
+              if (!labels.includes('stalled')) await github.rest.issues.addLabels({ ...O, issue_number: num, labels: ['stalled'] });
+              core.notice(`#${num}: ${pend.length} escalado(s) sin acuse (${pend.map(p => p.texto).join('; ')}) — sin arm, stalled (AP-170).`);
+              return;
+            }
             if (v && !ret) { core.notice(`#${num}: sin arm-retenido vigente (crítica pedida por label o arm ya posterior): sin arm.`); return; }
             const hold = C.HOLDS.filter(n => labels.includes(n));
             if (hold.length) {
