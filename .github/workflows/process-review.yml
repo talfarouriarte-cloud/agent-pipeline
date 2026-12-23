@@ -589,6 +589,21 @@ jobs:
                comentario en esa (dedupe por eje; `registro-fiel` acumuló 5
                issues del mismo tipo en un mes). Si la existente lleva
                `mensual:fundida`, comenta en la que la absorbe.
+               TRASPASOS VENCIDOS (AP-175): lista además los traspasos de la
+               mensual abiertos en ESTE repo con más de 7 días
+               (`gh issue list --label traspaso-mensual --state open
+               --json number,title,createdAt,body`; vencido = `createdAt`
+               de hace más de 7 días) y comprueba su DoD en el árbol (el
+               grep que debe salir vacío, el fichero que debe existir). Si
+               el eje de un traspaso vencido con la DoD aún incumplida
+               recurre en un panel del lote, NO abras propuesta nueva ni
+               comentes por dedupe en el central: ese eje ya está decidido
+               y lo que falta es ejecutarlo. Añade al comentario de
+               resultado de ESE panel (paso 4 o paso 5) la línea
+               `traspaso vencido #N (D días): recurre aquí`, y publica UN
+               comentario por lote en el propio traspaso con la lista de
+               paneles donde recurre. No consume cap. Un traspaso cuya DoD
+               ya se cumple en el árbol no se reporta.
                Una repesca absorbida por un failsafe, sin intervención humana
                y sin recurrencia, NO genera propuesta: línea de métricas y
                nada más. Racional: la ejecución ya NO es automática (paso 5:
@@ -605,7 +620,9 @@ jobs:
                ≥2 épicas, NI repescas sin fix propuesto que toquen ese
                panel: comenta en él exactamente `Sin propuestas.` con una
                línea de métricas comparadas (en modo `lote`, añade qué ejes
-               del panel quedan en vigilancia), y termina con él. NO inventes mejoras para justificarte — un informe
+               del panel quedan en vigilancia, y las líneas `traspaso
+               vencido #N` del paso 3b que toquen al panel), y termina con
+               él. NO inventes mejoras para justificarte — un informe
                vacío es un resultado válido. CADA comentario TERMINA con DOS
                líneas de marcador: `<!-- process-proposals: 0 -->` y
                `<!-- process-review-done -->` (marcador que consume
