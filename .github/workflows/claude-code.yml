@@ -188,7 +188,7 @@ jobs:
                 ``,
                 `**Consecuencia mientras dure.** Toda sesión del modo activo moriría en la validación de entorno de la action. El preflight aborta antes: no se gasta \`audit-rearm-auto\` ni se pone \`stalled\`, y cada ítem retenido queda anotado aquí con \`credencial-retenido\`.`,
                 ``,
-                `**Qué hacer.** Poner el secret \`${SECRETO}\` (y pasarlo en el stub si no lo pasa). Lo demás se recupera solo: el siguiente preflight verde o el siguiente tick del Watchdog re-arma cada retenido (\`credencial-rearm\`) y cierra esta escalada (AP-171).`,
+                `**Qué hacer.** Poner el secret \`${SECRETO}\` (y pasarlo en el stub si no lo pasa). Lo demás se recupera solo: el siguiente preflight verde o el siguiente tick del Watchdog re-arma cada retenido (\`credencial-rearm\`) y cierra esta escalada (AP-171). **No quites \`human-needed\` ni cierres este issue:** la recuperación lo busca por esa label y lo cierra ella; sin la label los retenidos quedan huérfanos y la siguiente ventana sin credencial abre otra escalada.`,
                 ``,
                 `**Run:** ${runUrl}`,
               ].join('\n');
