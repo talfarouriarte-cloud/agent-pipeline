@@ -2403,9 +2403,9 @@ jobs:
                       const { data: rs } = await github.rest.actions.listWorkflowRunsForRepo({ ...O, head_sha: r0.sha, per_page: 50 });
                       if ((rs.workflow_runs || []).some(r => r.name === process.env.IN_CI_WF && r.conclusion === 'failure')) terminales.push(`run \`${process.env.IN_CI_WF}\` de M en \`failure\``);
                     } catch (e) { pendientes.push(`runs de CI de M ilegibles (${String(e.message).slice(0, 120)})`); }
-                    // E1′ (AP-146): un `ci-rerun` ya puesto lo dejó un CI de este PR que
-                    // no marcó `ci-verde` (rojo o head movido): terminal, sin escrituras.
-                    if (ciPend && labels.includes('ci-rerun')) terminales.push('`ci-rerun` ya presente (la dejó un CI de este PR que no marcó `ci-verde`: rojo o head movido)');
+                    // E1′ (AP-174, enmienda AP-146): un `ci-rerun` ya puesto (lo dejó un CI
+                    // de un head anterior que no marcó `ci-verde`) ya no es terminal: la rama
+                    // E1′ lo quita y lo repone para que haya flanco `labeled`.
                     if (terminales.length || pendientes.length) {
                       await diagE1(terminales.length ? 'gates' : 'lectura', [...terminales, ...pendientes].join('; '), terminales.length > 0);
                       continue;
@@ -2416,10 +2416,14 @@ jobs:
                       // M) y comentario de éxito con `watchdog-rebase-append: M` (terminal:
                       // la red por estado no repite el re-disparo). Sin merge: lo hace
                       // epic-merge cuando el CI sobre M ponga `ci-verde` (E2 de AP-142).
+                      // AP-174: con `ci-rerun` ya puesta, `DELETE` + `POST` (el remove + add del
+                      // respaldo AP-139): un `POST` de una label presente no emite `labeled`.
+                      const rerunResidual = labels.includes('ci-rerun');
                       for (const l of reponer) await patCall('POST', `/issues/${c.number}/labels`, { labels: [l] });
+                      if (rerunResidual) await patCall('DELETE', `/issues/${c.number}/labels/ci-rerun`);
                       await patCall('POST', `/issues/${c.number}/labels`, { labels: ['ci-rerun'] });
                       await patCall('POST', `/issues/${c.number}/comments`, {
-                        body: `${cabecera}LGTM vigente sobre el head revisado, CI pendiente: se conserva \`lgtm\`${reponer.length ? ' (re-puesta, la retiró el `synchronize` del consumidor sobre M)' : ''} y se pone \`ci-rerun\` por PAT para que el CI corra sobre \`${r0.sha.slice(0, 7)}\`. Sin merge del Watchdog ni re-review: mergea epic-merge cuando el CI sobre M ponga \`ci-verde\` (enmienda E1′, AP-146).\n\n${MARK}\n${CAPA}` });
+                        body: `${cabecera}LGTM vigente sobre el head revisado, CI pendiente: se conserva \`lgtm\`${reponer.length ? ' (re-puesta, la retiró el `synchronize` del consumidor sobre M)' : ''} y se pone \`ci-rerun\` por PAT para que el CI corra sobre \`${r0.sha.slice(0, 7)}\`.${rerunResidual ? ' `ci-rerun` ya estaba puesta (residual de un CI de un head anterior): quitada y re-puesta para que haya flanco `labeled` (AP-174).' : ''} Sin merge del Watchdog ni re-review: mergea epic-merge cuando el CI sobre M ponga \`ci-verde\` (enmienda E1′, AP-146).\n\n${MARK}\n${CAPA}` });
                       core.notice(`PR #${c.number}: merge mecánico ${r0.sha.slice(0, 7)} conservando lgtm + ci-rerun (AP-146 E1′).`);
                       continue;
                     }

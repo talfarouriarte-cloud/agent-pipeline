@@ -131,6 +131,18 @@ no vigila el PR — dejarlo puesto tras el ruling lo volvería invisible). Es el
 complemento con-PR de `[CREATOR-BLOCKED]` (paro sin PR); no confundir con
 `[NEEDS-HUMAN]`, que sí para hasta humano.
 
+**Texto del re-arm a un Creator sobre un PR abierto (AP-174, central#502/#504).**
+Cuando re-armas a un Creator sobre un PR abierto (cualquiera de los caminos de
+esta sección), el texto del re-arm sigue el orden del loop (fix → typecheck →
+commit → push → tests, AP-089); una sesión que muere con el árbol sin pushear
+devuelve el PR a `stalled` (asesoramiento#4755 y #4785: 3 sesiones NULO).
+(i) **Nunca pidas ejecutar tests antes del push.** Si quieres verificación,
+escríbela en este orden: «fix → typecheck → commit → push →
+`node scripts/related-tests.mjs`». (ii) **Nombra el cierre del turno si el árbol
+rescatado ya está en el remoto y solo queda cerrar**: «sin push, cierra con
+`@reviewer` (la convocatoria al Reviewer)»; si el turno empuja, «el push cierra
+el turno».
+
 **Terminal NO-declarado del Creator (`escalada-materializada`, AP-036).** Si el
 `stalled` viene del post-step de terminales con el rastro
 `<!-- escalada-materializada -->` (sesión `success` con la serie ocupada, sin

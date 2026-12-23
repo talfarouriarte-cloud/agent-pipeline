@@ -27,7 +27,10 @@
 //   de enmiendas, CI rojo de M y nunca DELETE `lgtm`/`needs-review` con `final`.
 //   (AP146-*): central#427 — E1′, `lgtm` sin `ci-verde`: `final` con tres valores
 //   en el scan, marcador de dos líneas elegido en vivo (el `node -e` se ejecuta) y,
-//   tras el push, `ci-rerun` por PAT sin `DELETE` ni `PUT /merge`.
+//   tras el push, `ci-rerun` por PAT sin `PUT /merge` y sin `DELETE` de `lgtm`.
+//   (AP174-*): central#502 — E1′ con `ci-rerun` ya puesta deja de ser terminal:
+//   `DELETE` + `POST` de `ci-rerun` (flanco `labeled`); la costura de AP-144 se
+//   estrecha a «ningún `DELETE` en la rama `final` salvo el de `labels/ci-rerun`».
 //   (AP164-*): central#496 — `--fetch` (base y head vivos antes de mezclar),
 //   `sin-conflicto` y `fetch-fallido`; en «Materializar», el primer
 //   `sin-conflicto` de un head sin ping (`watchdog-append-sin-conflicto`) y el
@@ -635,11 +638,23 @@ await caso('(AP144-g) `ci-verde` retirada por github-actions[bot] 10 min tras el
     return (sinPut(l) && sinLabels(l) && d.includes('`enmiendas.cjs` no disponible') && !conMark(d)) || j(l);
   });
 }
-await caso('(AP144-costura) en «Materializar…», la rama con `final` no contiene DELETE de `labels/lgtm` ni `needs-review`', async () => {
+// AP-174 (enmienda de la costura): el único `DELETE` admitido en la rama es el de
+// `labels/ci-rerun` (flanco de E1′); cualquier otro `'DELETE'` sigue en rojo.
+await caso('(AP144-costura) en «Materializar…», la rama con `final` no contiene DELETE de `labels/lgtm` ni `needs-review` (solo el de `labels/ci-rerun`, AP-174)', async () => {
   const mat = st.with.script;
   const i = mat.indexOf('if (final) {'), f = mat.indexOf('// Sin `final`: camino AP-130 de hoy.');
   const rama = i >= 0 && f > i ? mat.slice(i, f) : '';
-  return (rama && !/labels\/lgtm/.test(rama) && !/needs-review'/.test(rama) && !/labels: \['needs-review'\]/.test(rama) && !/'DELETE'/.test(rama)) || 'rama final ausente o con escritura prohibida';
+  const dels = rama.match(/'DELETE'/g) || [];
+  const delsRerun = rama.match(/patCall\('DELETE', `\/issues\/\$\{c\.number\}\/labels\/ci-rerun`\)/g) || [];
+  return (rama && !/labels\/lgtm/.test(rama) && !/needs-review'/.test(rama) && !/labels: \['needs-review'\]/.test(rama) && dels.length === delsRerun.length) || 'rama final ausente o con escritura prohibida';
+});
+await caso('(AP174-costura) mutación: un `DELETE` de `labels/lgtm` o de otra label en la rama `final` pone la costura en rojo', async () => {
+  const mat = st.with.script;
+  const i = mat.indexOf('if (final) {'), f = mat.indexOf('// Sin `final`: camino AP-130 de hoy.');
+  const rama = i >= 0 && f > i ? mat.slice(i, f) : '';
+  const ok = r => { const d = r.match(/'DELETE'/g) || [], dr = r.match(/patCall\('DELETE', `\/issues\/\$\{c\.number\}\/labels\/ci-rerun`\)/g) || []; return d.length === dr.length; };
+  const mut = rama + "\nawait patCall('DELETE', `/issues/${c.number}/labels/ci-verde`);";
+  return (rama && ok(rama) && /labels\/ci-rerun`\)/.test(rama) && !ok(mut)) || 'la costura no distingue el DELETE de `ci-rerun` de otro DELETE';
 });
 // ── AP-146 (central#427, enmienda E1′): `lgtm` vigente SIN `ci-verde` ─────────
 // Punto 1: el node del step bash «Merge append-only del registro» se EJECUTA (no
@@ -693,10 +708,25 @@ await caso('(AP146-a) E1′: `lgtm` sin `ci-verde`, head = M ⇒ POST `ci-rerun`
   return (rerunPost(l) === 1 && !l.calls.some(c => c.method === 'DELETE') && sinPut(l) && !addNR(l) && b.length === 1 && conMark(b[0])
     && b[0].includes('E1′') && !l.calls.some(c => c.method === 'POST' && c.path === '/issues/5/labels' && c.body.labels.includes('lgtm')) && pat(l)) || j(l);
 });
-await caso("(AP146-a') E1′ con `ci-rerun` ya puesta ⇒ terminal: diag «`ci-rerun` ya presente» con `watchdog-rebase-append`, 0 escrituras de labels", async () => {
+// AP-174 (enmienda AP-146): «(AP146-a')» (terminal con `ci-rerun` ya puesta) se
+// reemplaza por (AP174-a): `DELETE` + `POST` de `ci-rerun` para dar flanco.
+await caso('(AP174-a) E1′ con `ci-rerun` ya puesta ⇒ DELETE `ci-rerun` y después POST `ci-rerun`, merge materializado conservando `lgtm` (sin DELETE de `lgtm` ni PUT), sin diag', async () => {
   const l = await iii({ cands: [{ ...C, final: 'e1p' }], resultados: OK40, live: { labels: ['lgtm', 'ci-rerun'], head: SHA40 }, comments: E1PC });
-  const d = diagE1p(l);
-  return (sinLabels(l) && sinPut(l) && d.includes('`ci-rerun` ya presente') && conMark(d)) || j(l);
+  const iD = l.calls.findIndex(c => c.method === 'DELETE' && c.path === '/issues/5/labels/ci-rerun');
+  const iP = l.calls.findIndex(c => c.method === 'POST' && c.path === '/issues/5/labels' && j(c.body.labels) === '["ci-rerun"]');
+  const dels = l.calls.filter(c => c.method === 'DELETE');
+  const b = post(l);
+  return (iD >= 0 && iP > iD && dels.length === 1 && rerunPost(l) === 1 && sinPut(l) && !addNR(l) && !diagE1p(l)
+    && b.length === 1 && conMark(b[0]) && b[0].includes('quitada y re-puesta') && pat(l)) || j(l);
+});
+await caso('(AP174-b) E1′ sin `ci-rerun` ⇒ solo POST `ci-rerun`, como hoy (sin DELETE ni línea de residual)', async () => {
+  const l = await iii({ cands: [{ ...C, final: 'e1p' }], resultados: OK40, live: { labels: ['lgtm'], head: SHA40 }, comments: E1PC });
+  const b = post(l);
+  return (rerunPost(l) === 1 && !l.calls.some(c => c.method === 'DELETE') && sinPut(l) && b.length === 1 && !b[0].includes('quitada y re-puesta')) || j(l);
+});
+await caso('(AP174-c) E1 (con `ci-verde`) ⇒ como hoy: PUT merge con sha M, sin escrituras de `ci-rerun` ni DELETE', async () => {
+  const l = await iii({ cands: [{ ...C, final: 'e1' }], resultados: OK40, live: { labels: ['lgtm', 'ci-verde'], head: SHA40 }, comments: E1C });
+  return (l.calls.some(c => c.method === 'PUT' && c.body.sha === SHA40) && rerunPost(l) === 0 && !l.calls.some(c => c.method === 'DELETE')) || j(l);
 });
 await caso('(AP146-a2) E1′: `lgtm` retirada por github-actions[bot] 30 s tras el marcador ⇒ re-pone `lgtm` y pone `ci-rerun` por PAT, sin DELETE ni PUT', async () => {
   const l = await iii({ cands: [{ ...C, final: 'e1p' }], resultados: OK40, live: { labels: [], head: SHA40 }, comments: E1PC, events: [unl('lgtm', 'github-actions[bot]', 30)] });
