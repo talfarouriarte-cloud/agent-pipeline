@@ -49,7 +49,8 @@
     "auditoria",
     "auditoria-completa",
     "process-review-pendiente",
-    "auto-archivada"
+    "auto-archivada",
+    "traspaso-mensual"
   ],
   "reviewer.yml": [
     "lgtm",

@@ -228,6 +228,17 @@ async function salidoDeCola() {
   caso('borde: encolado por `pausa-cola-retenido` + `arm-de-cola` posterior ⇒ exento', r.panel.blocked === 'false');
 }
 
+// ── AP-175 (central#524): un `traspaso-mensual` abierto NO es panel
+{
+  // `epica` armada con un traspaso de la mensual abierto y ningún otro panel ⇒ arma.
+  const W = mundo();
+  W.issue(30, ['traspaso-mensual'], 'Origen: agent-pipeline#524');
+  const E = W.issue(20, ['epica'], '<!-- epic-audit: x -->');
+  const r = await armar(W, E, ARM);
+  caso('AP-175 `traspaso-mensual` abierto y ningún panel ⇒ el guard de panel no bloquea y arma',
+    r.panel.blocked === 'false' && r.armado && !lbl(W, E).includes('stalled') && !tiene(W, E, '<!-- panel-sin-consumir -->'));
+}
+
 // ══ AP-169 (central#505): panel EN VUELO ⇒ cola, no `stalled` ══════════════
 const haceMin = min => new Date(Date.now() - min * 60000).toISOString();
 const vuelos = (W, n) => W.st.get(n).comments.filter(c => /^<!-- panel-en-vuelo: #\d+ -->$/m.test(c.body));
@@ -318,4 +329,4 @@ if (fallos.length) {
   console.error(`CHECK-PANEL-AL-ENCOLAR ROJO (${fallos.length}):\n${fallos.map(f => `  - ${f}`).join('\n')}`);
   process.exit(1);
 }
-console.log('check-panel-al-encolar verde: (a) panel al encolar bloquea sin encolar, (b) la salida de cola arma, (c) serie libre como hoy, (d) re-arms heredan la exención; bordes cerrados; AP-169 (e)(g)(h)(i)(o) panel en vuelo y dedupe.');
+console.log('check-panel-al-encolar verde: (a) panel al encolar bloquea sin encolar, (b) la salida de cola arma, (c) serie libre como hoy, (d) re-arms heredan la exención; bordes cerrados; AP-169 (e)(g)(h)(i)(o) panel en vuelo y dedupe; AP-175 `traspaso-mensual` no es panel.');
