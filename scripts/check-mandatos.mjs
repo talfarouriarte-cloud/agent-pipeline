@@ -18,6 +18,8 @@
 //  (g) escalados [E] con dueño (AP-170, central#514): critic.md (marcador del
 //      escalado), watchdog.md (architect-resolve acusa y no arma), reviewer.md
 //      (`full-pr` tras parciales) y architect.md § 7 (cómo se acusa).
+//  (h) ronda 3 = modo verificación (AP-172, central#506): critic.md define el
+//      modo y conserva las reglas duras de A (`:39` y «Dar LGTM con A en rojo»).
 // Además se ejercita a sí mismo: cada literal revertido en memoria tiene que
 // poner el banco ROJO (criterio falsable de la pieza 6).
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
@@ -51,6 +53,16 @@ const ESCALADOS = [
   ['watchdog', '**Escalados [E] del Critic sin dueño: acusas, no armas (AP-170).**', 'watchdog.md: architect-resolve acusa y no arma'],
   ['reviewer', 'Uno sin cubrir ⇒ `REVIEW` nombrándolo, nunca `LGTM`', 'reviewer.md: `full-pr` tras parciales'],
   ['architect', '**Lo acusas** con un comentario posterior que lleve en línea propia `<!-- critica-pendiente-resuelto: escalado <ADR·§> -->`', 'architect.md § 7: cómo se acusa un escalado'],
+];
+
+// (h) AP-172: [clave, literal, descripción].
+const VERIFICACION = [
+  ['critic', '**Ronda 3 = modo verificación (AP-172).**', 'critic.md: sección del modo verificación'],
+  ['critic', 'el prompt trae `modo: verificacion`', 'critic.md: literal del modo'],
+  ['critic', 'No recorres los checks B–S en busca de hallazgos nuevos.', 'critic.md: qué no hace la ronda 3'],
+  ['critic', 'en un issue `mensual:aprobada`, el **último comentario de ruling** (AP-121), no el body', 'critic.md: objeto en un ruling'],
+  ['critic', 'Regla dura: su ausencia es hallazgo bloqueante siempre, sin juicio.', 'critic.md:39 regla dura de A'],
+  ['critic', 'Dar LGTM con A en rojo. Nunca.', 'critic.md: nunca LGTM con A en rojo'],
 ];
 
 const ENCABEZADOS = [
@@ -98,6 +110,9 @@ function comprobar(t) {
   for (const [k, lit, desc] of ESCALADOS) {
     if (!t[k].includes(lit)) fallos.push(`(g) ${desc} — falta «${lit}»`);
   }
+  for (const [k, lit, desc] of VERIFICACION) {
+    if (!t[k].includes(lit)) fallos.push(`(h) ${desc} — falta «${lit}»`);
+  }
   if (t.auditor.includes('sigue el camino de §4 (`needs-human`')) fallos.push('(f) epic-auditor.md conserva el camino de AP-131 a §4 (`needs-human`)');
   return fallos;
 }
@@ -128,6 +143,7 @@ const MUTACIONES = [
   ['e: sin métrica', t => ({ ...t, auditor: t.auditor.replace('contextos de épica cargables sin épica viva', 'x') })],
   ...RECTIFICACION.map(([k, lit, desc]) => [`f: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
   ...ESCALADOS.map(([k, lit, desc]) => [`g: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
+  ...VERIFICACION.map(([k, lit, desc]) => [`h: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
   ['f: AP-131 vuelve a §4', t => ({ ...t, auditor: t.auditor + '\nsigue el camino de §4 (`needs-human`, sin correctivo tuyo)\n' })],
 ];
 for (const [nombre, mutar] of MUTACIONES) {
@@ -137,4 +153,4 @@ for (const [nombre, mutar] of MUTACIONES) {
   }
 }
 
-console.log(`check-mandatos verde: ${5 + RECTIFICACION.length + ESCALADOS.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);
+console.log(`check-mandatos verde: ${5 + RECTIFICACION.length + ESCALADOS.length + VERIFICACION.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);
