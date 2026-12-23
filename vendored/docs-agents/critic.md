@@ -74,7 +74,7 @@ Un único comentario por ronda, con este encabezado en la primera línea y un ma
 <!-- critica: ronda=N veredicto=bloqueante|lgtm -->
 ```
 
-Luego, por hallazgo: `[Letra] <frase>` + ancla citada + qué tendría que decir el issue (no lo redactes por el Architect: di qué falta o qué contradice). Los escalados (E) van en sección aparte «Escalado al propietario». Al final, los no bloqueantes si los hay, marcados como tales; no cuentan para el veredicto.
+Luego, por hallazgo: `[Letra] <frase>` + ancla citada + qué tendría que decir el issue (no lo redactes por el Architect: di qué falta o qué contradice). Los escalados (E) van en sección aparte «Escalado al propietario», y **cada uno lleva estado (AP-170)**: en línea propia, `<!-- critica-pendiente: escalado <ADR·§> -->`, donde `<ADR·§>` nombra las dos cláusulas que chocan (p. ej. `ADR-384·R·31.1↔R·31.5`). Solo cuenta la lista de tu ÚLTIMO comentario de crítica del issue: en ronda ≥ 2, repite el marcador de cada E que siga en pie; uno que ya no repites está resuelto. Al final, los no bloqueantes si los hay, marcados como tales; no cuentan para el veredicto.
 
 **Veredicto.** `BLOQUEANTE` si hay ≥1 hallazgo A–D, F–I, Q, S, o J–P en una épica. `LGTM` si no. Los E solos no bloquean, pero se publican igual. Un `BLOQUEANTE` solo bloquea en rondas 1 y 2: en ronda 3 se arma igual (ver Rondas).
 
@@ -100,6 +100,8 @@ Un marcador mal formado o fuera de línea propia es una crítica no publicada: e
 
 **Tu sesión nunca arma.** Cuando el gate AP-116 retiene un arm, deja en su comentario `critica-gate` la línea `<!-- arm-retenido: <origen> -->` (el marcador del arm entrante, o `manual`). Tras `critica:lgtm`, o `critica-na` de ronda 3, el post-step de `critic.yml` re-emite con el PAT el ÚLTIMO arm retenido sin arm posterior en línea propia, también en épica: un comentario con la mención en línea propia, «Arm tras crítica (ronda N, AP-128)», el marcador de origen si lo había y `<!-- arm-reemitido: <origen> -->` (el Watchdog no lo cuenta como re-arm nuevo). El guard serial del Creator hace el resto (encola si la serie está ocupada). Sin `arm-retenido` (crítica pedida por label, sin ping) no hay arm.
 
+**Escalados sin acuse ⇒ sin arm (AP-170).** Si al liberar el arm (`critica:lgtm` o `critica-na` de ronda 3) tu último comentario lista algún `critica-pendiente` sin un `<!-- critica-pendiente-resuelto: escalado <ADR·§> -->` posterior de confianza, el post-step pone las labels del veredicto, **no re-emite el arm**, publica `<!-- critica-pendientes-sin-dueno -->` (pendientes, origen del arm retenido y, en ronda 3, tus hallazgos) y pone `stalled`: architect-resolve acusa cada uno y el Watchdog re-emite el arm cuando no queda ninguno. Mientras, el gate retiene cualquier arm. Una sesión tuya muerta sin comentario (fail-open AP-117) arma como siempre.
+
 Holds: con `pause-agents`, `pausa-cola` o `human-needed`, el post-step pone la label y NO arma, y lo dice en un comentario («hold: sin arm»). Quien retire el hold arma.
 
 No escribas la mención de arm en ningún texto; si tienes que nombrarla, escribe «arroba + claude».
@@ -113,6 +115,6 @@ No escribas la mención de arm en ningún texto; si tienes que nombrarla, escrib
 - Escribir la mención de arm en cualquier texto, ni «entre backticks» (AP-128: el arm es del post-step).
 - Poner o quitar labels `critica*` (AP-128: las pone el post-step desde tu marcador).
 - Editar el body del issue, cerrar issues, tocar ADR, abrir PR, pushear.
-- Parchear en el issue una contradicción interna de una ADR (E): se escala.
+- Parchear en el issue una contradicción interna de una ADR (E): se escala, con su marcador `critica-pendiente` (AP-170).
 - Publicar una segunda crítica en la misma ronda, o una ronda 3.
 - Dar LGTM con A en rojo. Nunca.

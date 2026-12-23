@@ -48,6 +48,8 @@ const gateSrc = need(stepsDe('.github/workflows/claude-code.yml').find((s) => s.
 const postSrc = need(stepsDe('.github/workflows/critic.yml').find((s) => s.name === 'Verificación de presencia del resultado'), 'critic/Verificación').with.script;
 const gate = cargarStep(gateSrc, 'check_critica');
 const post = cargarStep(postSrc, 'critic-post');
+const reemSrc = need(stepsDe('.github/workflows/watchdog.yml').find((s) => s.name === 'Re-emitir el arm tras el acuse de los escalados (post-architect, AP-170)'), 'watchdog/Re-emitir').with.script;
+const reem = cargarStep(reemSrc, 'watchdog-reemision');
 
 // ── Mundo en memoria ──────────────────────────────────────────────────────────
 let nextId = 1;
@@ -61,7 +63,8 @@ function mundo({ issues = {}, comentarios = [], contenidos = {}, prs = [] } = {}
     rest: {
       issues: {
         listComments: async () => ({ data: w.comentarios }),
-        get: async (p) => { const i = get(p.issue_number); return { data: { number: p.issue_number, body: i.body || '', labels: i.labels.map((name) => ({ name })) } }; },
+        get: async (p) => { const i = get(p.issue_number); return { data: { number: p.issue_number, state: 'open', body: i.body || '', labels: i.labels.map((name) => ({ name })) } }; },
+        listCommentsForRepo: async () => ({ data: w.comentarios.map((c) => ({ ...c, issue_url: `https://api/x/issues/${c.n || w.n || 0}` })) }),
         addLabels: async (p) => { const i = get(p.issue_number); for (const l of p.labels) if (!i.labels.includes(l)) i.labels.push(l); w.añadidas.push(...p.labels.map((l) => `${p.issue_number}:${l}`)); return { data: [] }; },
         removeLabel: async (p) => { const i = get(p.issue_number); if (!i.labels.includes(p.name)) throw new Error('404 label'); i.labels = i.labels.filter((l) => l !== p.name); w.quitadas.push(`${p.issue_number}:${p.name}`); return { data: [] }; },
         createComment: async (p) => { const c = com(p.body); w.comentarios.push(c); w.creados.push({ n: p.issue_number, body: p.body }); return { data: c }; },
@@ -98,6 +101,16 @@ async function correrPost(w, n, ronda) {
 const veredicto = (ronda, v, { cubre = null, extra = '' } = {}) => com(`**Crítica · ronda ${ronda}/3 · ${v === 'lgtm' ? 'LGTM' : 'BLOQUEANTE'}**\n<!-- critica: ronda=${ronda} veredicto=${v} -->\n${cubre ? `<!-- critica-cubre: ${cubre.map((x) => `#${x}`).join(' ')} -->\n` : ''}${extra}`);
 const gateCom = (origen) => com(`**claude-code · gate de crítica**: …\n\n<!-- critica-gate -->\n<!-- arm-retenido: ${origen} -->`);
 const arms = (w) => w.creados.filter((c) => C.esArm(c.body));
+async function correrReem(w, n) {
+  w.n = n;
+  const out = {};
+  await reem({ github: w.github, context: { repo: O, eventName: 'schedule', payload: {} }, core: coreDe(out, w) }, { env: { GITHUB_WORKSPACE: process.cwd() } });
+  return out;
+}
+// AP-170: escalado [E] declarado por el Critic, acuse y comentario del post-step.
+const ESC = (t) => `<!-- critica-pendiente: escalado ${t} -->`;
+const acuse = (t, extra = 'Rige R·31.5; rectificación en #900.') => com(`${extra}\n\n<!-- critica-pendiente-resuelto: escalado ${t} -->`);
+const sinDueno = (pend, { origen = 'manual', ronda = 1, caso = 'lgtm', hallazgos = [] } = {}) => com(C.textoSinDueno({ pendientes: pend.map((t) => ({ tipo: 'escalado', texto: t })), origen, ronda, caso, cierre: caso === 'ronda3' ? 'critica-na' : 'critica:lgtm', hallazgos }));
 
 // ── Costuras ──────────────────────────────────────────────────────────────────
 {
@@ -344,6 +357,118 @@ const arms = (w) => w.creados.filter((c) => C.esArm(c.body));
   w.fallaGet.add(51);
   await correrPost(w, 50, 1);
   check(w.issues[50].labels.includes('critica-na') && !w.issues[51].labels.includes('critica-na'), 'post: sin marcador y cadena ilegible ⇒ critica-na solo en la épica');
+}
+
+// ── AP-170 (central#514): escalados [E] con dueño antes del arm ──────────────
+{
+  const A = 'ADR-384·R·31.1↔R·31.5';
+  // Funciones.
+  check(C.pendientesSinAcuse([veredicto(1, 'lgtm', { extra: `\n${ESC(A)}\n` })]).length === 1, 'pendientesSinAcuse: escalado declarado sin acuse ⇒ 1');
+  check(C.pendientesSinAcuse([veredicto(1, 'lgtm', { extra: `\n\`${ESC(A)}\`\n` })]).length === 0, 'pendientesSinAcuse: marcador citado entre backticks ⇒ no cuenta');
+  check(C.pendientesSinAcuse([veredicto(1, 'lgtm', { extra: `\n${ESC(A)}\n` }), com(`<!-- critica-pendiente-resuelto: escalado ${A} -->`, { assoc: 'NONE', login: 'x' })]).length === 1, 'pendientesSinAcuse: acuse de autor no TRUSTED ⇒ no cuenta');
+  // (e) pendiente en la ronda 1 que la ronda 2 ya no lista ⇒ no cuenta.
+  check(C.pendientesSinAcuse([veredicto(1, 'bloqueante', { extra: `\n${ESC(A)}\n` }), veredicto(2, 'lgtm')]).length === 0, '(e) escalado de la ronda 1 que la ronda 2 no repite ⇒ no cuenta');
+  // (f) acuse de otro texto ⇒ no cuenta; con espacios distintos ⇒ cuenta.
+  check(C.pendientesSinAcuse([veredicto(1, 'lgtm', { extra: `\n${ESC('A1')}\n` }), acuse('A2')]).length === 1, '(f) acuse de otro texto (A2 por A1) ⇒ no cuenta');
+  check(C.pendientesSinAcuse([veredicto(1, 'lgtm', { extra: `\n${ESC('ADR-384·R·31.1')}\n` }), acuse('ADR-384 ·R· 31.1')]).length === 0, '(f) acuse con espacios distintos ⇒ cuenta');
+
+  // (a) LGTM con un escalado sin acuse ⇒ critica:lgtm, stalled, marcador, sin arm.
+  let w = mundo({ issues: { 70: { labels: ['critica:pendiente'], body: '' } }, comentarios: [com('@claude\n<!-- arm-de-cola -->'), gateCom('arm-de-cola'), veredicto(1, 'lgtm', { extra: `\n### Escalado al propietario\n\n[E] R·31.1 contradice R·31.5.\n${ESC(A)}\n` })] });
+  await correrPost(w, 70, 1);
+  let sd = w.creados.find((c) => /^<!-- critica-pendientes-sin-dueno -->$/m.test(c.body));
+  check(w.issues[70].labels.includes('critica:lgtm') && w.issues[70].labels.includes('stalled') && sd && arms(w).length === 0
+    && new RegExp(`^<!-- critica-pendiente: escalado ${A} -->$`, 'm').test(sd.body) && /^<!-- critica-sin-dueno-arm: origen=arm-de-cola ronda=1 caso=lgtm -->$/m.test(sd.body),
+    '(a) LGTM con escalado sin acuse ⇒ critica:lgtm, stalled, critica-pendientes-sin-dueno (origen guardado), sin arm');
+  // (b) el mismo con acuse posterior ⇒ arma.
+  w = mundo({ issues: { 71: { labels: ['critica:pendiente'], body: '' } }, comentarios: [com('@claude'), gateCom('manual'), veredicto(1, 'lgtm', { extra: `\n${ESC(A)}\n` }), acuse(A)] });
+  await correrPost(w, 71, 1);
+  check(arms(w).length === 1 && !w.issues[71].labels.includes('stalled'), '(b) escalado con acuse posterior ⇒ arma, sin stalled');
+  // (c) ronda 3 bloqueante con un escalado sin acuse ⇒ critica-na, stalled, sin arm, hallazgos guardados.
+  w = mundo({ issues: { 72: { labels: ['critica:pendiente'], body: '' } }, comentarios: [com('@claude'), gateCom('manual'),
+    veredicto(3, 'bloqueante', { extra: `\n### Bloqueantes\n\n**[G] (nuevo) Falta X.**\n\n### Escalado al propietario\n\n[E] choque.\n${ESC(A)}\n` })] });
+  await correrPost(w, 72, 3);
+  sd = w.creados.find((c) => /^<!-- critica-pendientes-sin-dueno -->$/m.test(c.body));
+  check(w.issues[72].labels.includes('critica-na') && w.issues[72].labels.includes('stalled') && arms(w).length === 0 && sd
+    && /\[G\] \(nuevo\) Falta X/.test(sd.body) && /caso=ronda3/.test(sd.body), '(c) ronda 3 bloqueante con escalado sin acuse ⇒ critica-na, stalled, sin arm, el comentario guarda los hallazgos');
+  // (d) ronda 3 bloqueante sin pendientes ⇒ critica-na y arm.
+  w = mundo({ issues: { 73: { labels: ['critica:pendiente'], body: '' } }, comentarios: [com('@claude'), gateCom('manual'), veredicto(3, 'bloqueante', { extra: '\n### Bloqueantes\n\n**[G] (nuevo) Falta X.**\n' })] });
+  await correrPost(w, 73, 3);
+  check(w.issues[73].labels.includes('critica-na') && !w.issues[73].labels.includes('stalled') && arms(w).length === 1, '(d) ronda 3 bloqueante sin pendientes ⇒ critica-na y arm, como hoy');
+  // (e) en el post-step: r1 con escalado, r2 LGTM sin él ⇒ arma.
+  w = mundo({ issues: { 74: { labels: ['critica:pendiente'], body: '' } }, comentarios: [veredicto(1, 'bloqueante', { extra: `\n${ESC(A)}\n` }), com('@claude'), gateCom('manual'), veredicto(2, 'lgtm')] });
+  await correrPost(w, 74, 2);
+  check(arms(w).length === 1 && !w.issues[74].labels.includes('stalled'), '(e) post: el escalado de la r1 que la r2 no lista no retiene');
+  // (g) crítica muerta en ronda 2 con escalado en la r1 ⇒ el post-step arma y ese arm pasa el gate.
+  w = mundo({ issues: { 75: { labels: ['critica:pendiente'], body: '' } }, comentarios: [veredicto(1, 'bloqueante', { extra: `\n${ESC(A)}\n` }), com('@claude'), gateCom('manual')] });
+  await correrPost(w, 75, 2);
+  const armG = arms(w)[0];
+  let o = armG ? await correrGate(w, 75, armG.body) : {};
+  check(w.issues[75].labels.includes('critica-na') && arms(w).length === 1 && !w.issues[75].labels.includes('stalled') && o.blocked === 'false',
+    '(g) crítica muerta en r2 con escalado en r1 ⇒ fail-open arma y el arm pasa exencionGate (sin critica-pendientes-sin-dueno)');
+  // (g′) critica-na a mano con escalado en la última crítica y sin sin-dueno ⇒ el arm pasa.
+  w = mundo({ issues: { 76: { labels: ['critica-na'], body: '' } }, comentarios: [veredicto(2, 'bloqueante', { extra: `\n${ESC(A)}\n` })] });
+  o = await correrGate(w, 76, '@claude');
+  check(o.blocked === 'false' && w.creados.length === 0, '(g′) critica-na manual con escalado y sin critica-pendientes-sin-dueno ⇒ el arm pasa');
+  // (h) gate: critica:lgtm + sin-dueno con pendiente sin acuse + watchdog-rearm ⇒ retenido; con acuse ⇒ pasa.
+  const base = () => [com('@claude'), gateCom('manual'), veredicto(1, 'lgtm', { extra: `\n${ESC(A)}\n` }), sinDueno([A])];
+  w = mundo({ issues: { 77: { labels: ['critica:lgtm', 'stalled'], body: '' } }, comentarios: base() });
+  o = await correrGate(w, 77, '@claude\n<!-- watchdog-rearm -->');
+  check(o.blocked === 'true' && w.creados.length === 1 && /^<!-- arm-retenido: watchdog-rearm -->$/m.test(w.creados[0].body) && /^<!-- critica-gate -->$/m.test(w.creados[0].body)
+    && !w.añadidas.includes('77:critica:pendiente') && !C.esArm(w.creados[0].body), '(h) gate: critica:lgtm + escalado sin dueño + watchdog-rearm ⇒ retenido sin abrir ronda');
+  w = mundo({ issues: { 78: { labels: ['critica:lgtm'], body: '' } }, comentarios: base() });
+  o = await correrGate(w, 78, '@claude adelante');
+  check(o.blocked === 'true' && /arm-retenido: manual/.test(w.creados[0]?.body || '') && !w.añadidas.includes('78:critica:pendiente'), '(h) gate: ping manual con escalado sin dueño ⇒ retenido sin abrir ronda');
+  w = mundo({ issues: { 79: { labels: ['critica:lgtm'], body: '' } }, comentarios: [...base(), acuse(A)] });
+  o = await correrGate(w, 79, '@claude\n<!-- watchdog-rearm -->');
+  check(o.blocked === 'false' && w.creados.length === 0, '(h) gate: con acuse ⇒ pasa');
+  w = mundo({ issues: { 80: { labels: ['critica:lgtm', 'epica'], body: '' } }, comentarios: base() });
+  o = await correrGate(w, 80, '@claude\n<!-- epic-partial-relaunch -->');
+  check(o.blocked === 'false', '(h) gate: epic-partial-relaunch sigue exento con escalado sin dueño');
+  w = mundo({ issues: { 81: { labels: ['critica:lgtm'], body: '' } }, comentarios: [...base(), veredicto(2, 'lgtm')] });
+  o = await correrGate(w, 81, '@claude');
+  check(o.blocked === 'false', '(h) gate: un sin-dueno anterior a la última crítica ya no cuenta');
+
+  // (i) re-emisión (step real del Watchdog).
+  const conN = (n, cs) => cs.map((c) => ({ ...c, n }));
+  // todos acusados ⇒ quita stalled y publica arm-reemitido con los hallazgos.
+  w = mundo({ issues: { 82: { labels: ['critica-na', 'stalled'], body: '' } },
+    comentarios: conN(82, [com('@claude\n<!-- arm-de-cola -->'), gateCom('arm-de-cola'), veredicto(3, 'bloqueante', { extra: `\n${ESC(A)}\n` }), sinDueno([A], { origen: 'arm-de-cola', ronda: 3, caso: 'ronda3', hallazgos: ['**[G] (nuevo) Falta X.**'] }), acuse(A)]) });
+  await correrReem(w, 82);
+  let ar = arms(w);
+  check(!w.issues[82].labels.includes('stalled') && ar.length === 1 && /^<!-- arm-reemitido: arm-de-cola -->$/m.test(ar[0].body) && /^<!-- arm-de-cola -->$/m.test(ar[0].body)
+    && /\[G\] \(nuevo\) Falta X/.test(ar[0].body) && /critica-leida/.test(ar[0].body) && !C.cuentaComoRearm(ar[0].body),
+    '(i) re-emisión: todos acusados ⇒ quita stalled y publica arm-reemitido con el origen y los hallazgos');
+  // ese arm pasa el gate.
+  o = await correrGate(w, 82, ar[0].body);
+  check(o.blocked === 'false', '(i) el arm re-emitido pasa exencionGate');
+  // con uno sin acusar ⇒ nada.
+  w = mundo({ issues: { 83: { labels: ['critica:lgtm', 'stalled'], body: '' } }, comentarios: conN(83, [veredicto(1, 'lgtm', { extra: `\n${ESC(A)}\n${ESC('B')}\n` }), sinDueno([A, 'B']), acuse(A)]) });
+  await correrReem(w, 83);
+  check(w.issues[83].labels.includes('stalled') && arms(w).length === 0, '(i) re-emisión: uno sin acusar ⇒ nada');
+  // arm posterior retenido por el gate ⇒ re-emite (enmienda del Architect).
+  w = mundo({ issues: { 84: { labels: ['critica:lgtm', 'stalled'], body: '' } }, comentarios: conN(84, [...base(), com('@claude\n<!-- watchdog-rearm -->'), gateCom('watchdog-rearm'), acuse(A)]) });
+  await correrReem(w, 84);
+  ar = arms(w);
+  check(!w.issues[84].labels.includes('stalled') && ar.length === 1 && /arm-reemitido: manual/.test(ar[0].body), '(i) re-emisión: arm posterior retenido por el gate ⇒ re-emite con el origen guardado');
+  // arm-reemitido posterior ⇒ nada.
+  w = mundo({ issues: { 85: { labels: ['critica:lgtm'], body: '' } }, comentarios: conN(85, [...base(), acuse(A), com(C.textoReemision({ origen: 'manual', ronda: 1, caso: 'lgtm', tras: 'acuse' }))]) });
+  await correrReem(w, 85);
+  check(arms(w).length === 0, '(i) re-emisión: un arm-reemitido posterior ⇒ nada');
+  // ping manual posterior que pasó el gate ⇒ nada.
+  w = mundo({ issues: { 86: { labels: ['critica:lgtm', 'stalled'], body: '' } }, comentarios: conN(86, [...base(), acuse(A), com('@claude adelante, acusado en chat')]) });
+  await correrReem(w, 86);
+  check(arms(w).length === 0, '(i) re-emisión: ping manual posterior que pasó el gate ⇒ nada');
+  // hold ⇒ nada.
+  w = mundo({ issues: { 87: { labels: ['critica:lgtm', 'stalled', 'pause-agents'], body: '' } }, comentarios: conN(87, [...base(), acuse(A)]) });
+  await correrReem(w, 87);
+  check(arms(w).length === 0 && w.issues[87].labels.includes('stalled'), '(i) re-emisión: hold ⇒ nada');
+  // sin arm retenido (crítica pedida por label) ⇒ solo quita stalled.
+  w = mundo({ issues: { 88: { labels: ['critica:lgtm', 'stalled'], body: '' } }, comentarios: conN(88, [veredicto(1, 'lgtm', { extra: `\n${ESC(A)}\n` }), sinDueno([A], { origen: 'ninguno' }), acuse(A)]) });
+  await correrReem(w, 88);
+  check(arms(w).length === 0 && !w.issues[88].labels.includes('stalled'), '(i) re-emisión: sin arm retenido ⇒ solo quita stalled');
+  // costura: el step del Watchdog carga el módulo y usa las dos funciones.
+  check(/scripts\/critica\.cjs/.test(reemSrc) && /C\.reemisionTrasAcuse\(/.test(reemSrc) && /C\.textoReemision\(/.test(reemSrc), 'costura: el step de re-emisión carga critica.cjs y usa reemisionTrasAcuse y textoReemision');
+  check(/C\.pendientesSinAcuse\(/.test(postSrc) && /C\.textoSinDueno\(/.test(postSrc), 'costura: el post-step de critic.yml usa pendientesSinAcuse y textoSinDueno');
 }
 
 if (fallos) { console.error(`CHECK-CRITICA ROJO: ${fallos} caso(s).`); process.exit(1); }

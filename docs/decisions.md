@@ -3166,6 +3166,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 
 **Anotación (2026-11-01, AP-128).** §1 enmendado: un re-arm mecánico (`watchdog-rearm`, `arm-de-cola`, `rearm-enmienda`, `eslabon-suspendido`, `epic-auto-launch`) que llega con `critica:pendiente` o `critica:hallazgos` se RETIENE sin abrir ronda; la ronda nueva solo la abre el ping del Architect, sin marcador de re-arm. §2 ampliado: exentos también los correctivos del Auditor (label `correctivo` + `<!-- correctivo-auditor: #<panel> -->` en la primera línea del body) y los arms `epic-partial-relaunch`; los re-arms de la lista quedan exentos solo sin crítica en curso. El comentario `critica-gate` graba `arm-retenido: <origen>` y el «Riesgo aceptado» queda superado: si el Critic muere, el post-step aplica el fail-open de AP-117 (no `human-needed`). **Criterio falsable reformulado:** «0 issues armados en consumidores sin `critica:lgtm` o `critica-na`, salvo las exenciones de AP-128 (arms de auditoría, correctivos del Auditor con `correctivo-auditor`, `epic-partial-relaunch`)».
 
+**Anotación (2026-12-23, AP-170).** El gate retiene además, con `critica:lgtm` o `critica-na`, cualquier arm (manual, `watchdog-rearm`, `arm-de-cola`, `epic-auto-launch`, `rearm-enmienda`) mientras el último `critica-pendientes-sin-dueno` posterior a la última crítica liste un escalado [E] sin acuse; sin abrir ronda. Exentos de siempre: auditoría, `correctivo-auditor`, `epic-partial-relaunch`.
+
 ## AP-117 — Critic fail-open: sin crítica materializada se arma al Creator con `critica-na`; presupuesto 80/30 y disciplina de lectura (2026-10-13)
 
 **Contexto.** Primera noche del Critic en finplan. #2946 (suelto ADR-133·R·1): sesión muerta en `error_max_turns` (40) con 2,6M tokens de caché leídos y 20k de salida, sin crítica publicada; el post-step puso `human-needed` y la cadena se paró. Propietario: «prefiero que siga la cadena a un human-needed que lo para todo». Desbloqueado a mano con `critica-na`.
@@ -3184,6 +3186,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 **Criterio falsable.** 10 siguientes issues: ≤ 1 con `critica-no-realizada`; 0 cadenas paradas por el Critic.
 
 **Fecha.** 2026-10-13.
+
+**Anotación (2026-12-23, AP-170).** `critica-na` de ronda 3 ya no libera el arm si la crítica deja escalados [E] sin acuse (`stalled` + `critica-pendientes-sin-dueno`). El fail-open por crítica muerta no cambia: arma aunque una ronda anterior dejase escalados.
 
 ## AP-118 — Protocolo estándar «adelante con ADR-NNN»: crítica, vigilancia por labels e intervención autónoma en `human-needed`, con informe de decisiones como gate posterior (2026-10-15)
 
@@ -3209,6 +3213,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 **Criterio falsable.** Siguientes 20 issues criticados: tasa de ronda 3 bloqueante (arm con hallazgos) < 20 %; si no, subir a 4 o estrechar la checklist en la mensual. Y 0 críticas de ronda ≥ 2 que bloqueen citando un hallazgo marcado resuelto.
 
 **Fecha.** 2026-10-15.
+
+**Anotación (2026-12-23, AP-170).** Ronda 3 bloqueante con escalados [E] sin acuse: `critica-na` igual, pero el arm espera al acuse (AP-170). El tope de 3 rondas no cambia.
 
 ## AP-120 — Aplicado el post-step `watchdog-resolve-rerun` (AP-077) y el CI `cancelled` no sustituido cuenta como rojo completado en el detect y en el belt (2026-10-20)
 
@@ -3484,6 +3490,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 - sobre el Critic: si más del 40 % de los arms de diseño salen por `critica-na`, o si la fuga de especificación del Auditor no baja, en diciembre se reduce a 1 ronda o se retira.
 
 **Fecha.** 2026-11-01.
+
+**Anotación (2026-12-23, AP-170).** Quién re-emite: con escalados [E] sin acuse al liberar el arm, el post-step no lo re-emite; lo hace el step «Re-emitir el arm tras el acuse de los escalados» de `watchdog.yml` (post-architect, PAT) cuando todos están acusados, con el origen y los hallazgos de ronda 3 guardados en `critica-pendientes-sin-dueno`. `critica-leida` intacto.
 
 ## AP-129 — La cabecera del Reviewer pasa a estado (`[NEEDS-HUMAN]` sin sesión del Creator, `[LAUNCH-HOLD]` que retiene el `launch-next`) y el turno sin push tras NITS/REVIEW vuelve al Reviewer por estado; parche AP-071 aplicado (2026-11-01)
 
@@ -4731,5 +4739,36 @@ El PR citaba `AP-166` para este registro; ese número lo tomó central#529 (rol 
 **Términos de AP-099.** (b) sesiones REDUNDANTES y sesiones de architect-resolve «solo para esperar», por punto; (a) intervenciones contadas como humanas que son del coordinador. Par de calidad: fuga y rework de los paneles con carriles paralelos.
 
 **Criterio falsable (mensual de enero, asesoramiento).** 0 pares de Creators sobre el mismo issue; 0 `stalled` con `panel-sin-consumir` cuyo panel fuese una auditoría en curso; ningún ítem `en-cola` con `panel-en-vuelo` más de 30 min después del veredicto de todos sus paneles; el eje deja de aparecer en la evidencia por dedupe de los lotes (base: 7 de 10 paneles en el lote #5472–#5600).
+
+**Fecha.** 2026-12-23.
+
+## AP-170 — Los escalados [E] del Critic tienen dueño antes del arm, y el `full-pr` responde a las preguntas de sus parciales; enmienda AP-116, AP-117/AP-119 y AP-128 (2026-12-23)
+
+**Contexto.** central#514 (origen asesoramiento#4948, #4939, #4964; evidencia por dedupe hasta los lotes #5405–#5493). Ruling de la revisión mensual del 2026-12-23, posición 48, corregido tras las rondas 1 y 2 de crítica y enmendado por el Architect tras la ronda 3 (qué es un «arm posterior»). El hallazgo [E] del Critic (contradicción interna de una ADR) era «escalado, no bloqueante» y vivía solo en una sección en prosa: ningún paso lo consumía. En asesoramiento#4948 el literal contradictorio llegó a `develop` y costó una rectificación; en #4939 se parcheó el body y no la ADR, y la rectificación tardía aterrizó con un PR en vuelo (un LGTM revertido, 118.110 ponderados). Del lado del Creator, las preguntas al Architect del «Alcance restante» de un parcial las cerraba el `full-pr` siguiente sin contestar (#4964: decisión autónoma del Auditor y un correctivo). La fundida inicial #521 (cifras del ADR sin medir) salió del alcance en la ronda 1: no hay actor con runtime antes del arm.
+
+**Decisión.**
+1. **Declaración** (`critic.md` § 3): por cada hallazgo [E], en línea propia del comentario de ronda, `<!-- critica-pendiente: escalado <ADR·§> -->`. Solo cuenta la lista del ÚLTIMO comentario de crítica del issue.
+2. **Acuse**: un comentario de confianza posterior con `<!-- critica-pendiente-resuelto: escalado <ADR·§> -->` en línea propia y, en prosa, la rectificación citada, el issue de rectificación abierto, la decisión de no rectificar con su motivo, o «no resuelto — <motivo>». El texto se compara sin espacios.
+3. **Función única** en la sección `copia-gate` de `vendored/scripts/critica.cjs` (`pendientesSinAcuse`, y `pendientesSinDueno` para el gate), con su copia literal en `check_critica`.
+4. **Post-step de `critic.yml`**: al liberar el arm (`critica:lgtm` o `critica-na` de ronda 3) con pendientes sin acuse, pone las labels del veredicto como siempre y, en vez del arm, publica `<!-- critica-pendientes-sin-dueno -->` (pendientes, origen del arm retenido y, en ronda 3, los hallazgos que habría copiado `textoReemision`) y pone `stalled`. El fail-open por crítica muerta (AP-117) arma como siempre.
+5. **Gate de cualquier arm** (`exencionGate(labels, armBody, issueBody, comentarios)`): retiene (`critica-gate` + `arm-retenido`, sin abrir ronda, antes de `serial-activo` y de encolar) solo si el último `critica-pendientes-sin-dueno` posterior a la última crítica lista un pendiente sin acuse. Sin ese comentario no cambia: el arm de fail-open y el override humano `critica-na` pasan. Exentos de siempre: auditoría, `correctivo-auditor`, `epic-partial-relaunch`.
+6. **architect-resolve** (`watchdog.md`, `resolver-protocol.md`): por cada pendiente decide qué cláusula rige, abre el issue de rectificación (formato AP-168) y publica el acuse. No arma.
+7. **Re-emisión mecánica** (`watchdog.yml`, step post-architect con el PAT, `reemisionTrasAcuse`): en los issues donde la sesión acusó, con todos los pendientes acusados y sin arm posterior al marcador que NO fuera retenido por el gate (enmienda del Architect a la ronda 3), quita `stalled` y re-emite el origen guardado con `textoReemision` (`arm-reemitido`, con los hallazgos de ronda 3). Si acusa el Architect de chat, quita él `stalled` y re-arma; el step ya no re-emite.
+8. **Reviewer** (`reviewer.md` § «Qué revisar»): en un `full-pr` sobre un issue con parciales mergeados, cada pregunta al Architect y cada ítem de «Alcance restante» de esos parciales está entregado, recogido por un issue enlazado o respondido por una decisión citada; uno sin cubrir ⇒ `REVIEW`.
+9. **`architect.md` § 7**, **`protocol.md`** (filas `critica-pendiente`, `critica-pendiente-resuelto`, `critica-pendientes-sin-dueno`) y **banco** (`scripts/check-critica.mjs` casos (a)–(i) sobre el gate, el post-step y el step de re-emisión reales; `scripts/check-mandatos.mjs` (g), literales con mutación roja en `critic.md`, `watchdog.md`, `reviewer.md` y `architect.md`).
+
+**Decisiones del Creator declaradas.**
+- *Sin arm retenido* (crítica pedida por label): el post-step publica igual `critica-pendientes-sin-dueno` con `origen=ninguno`; la re-emisión usa entonces el último arm retenido después del marcador, y sin ninguno solo quita `stalled`.
+- *`mensual:aprobada`*: los rulings del central siguen sin arm del post-step (AP-121) y no publican `critica-pendientes-sin-dueno`: su arm es solo de la cola mensual y una retención del gate la dejaría sin salida.
+- *Un `critica-pendientes-sin-dueno` anterior a la última crítica no cuenta*: la crítica nueva decide otra vez (último que cuenta, no bloqueante de la ronda 3).
+- *Holds* (`pause-agents`, `pausa-cola`, `human-needed`): el step de re-emisión no actúa; quien retire el hold arma.
+
+**Qué NO.** No entra #521. No hay label nueva: la retención es `stalled` + el gate. No se añaden rondas ni cambia qué bloquea en rondas 1 y 2. Superficie `workflow_call` sin cambios.
+
+**Enmiendas.** AP-116 (qué pasa el gate), AP-117/AP-119 (qué libera `critica-na`) y AP-128 (quién re-emite); anotadas en cada una.
+
+**Términos de AP-099.** (a) rectificaciones de ADR con la cadena en vuelo y decisiones del Auditor sobre preguntas sin contestar, por punto; (b) rondas REVERTIDAS por una rectificación tardía. Coste aceptado: una sesión de architect-resolve antes del arm en los issues con un [E]. Par de calidad: fuga de especificación al loop y a la auditoría.
+
+**Criterio falsable (mensual de enero, asesoramiento).** 0 defectos en `develop` cuya causa sea un [E] del Critic sin respuesta; 0 `full-pr` mergeados con una pregunta de un parcial sin cubrir (lo mide el Auditor); sesiones de architect-resolve por este gate ≤ 1 por issue con [E].
 
 **Fecha.** 2026-12-23.
