@@ -55,6 +55,9 @@ runs:
           # el `cp -f` + skip-worktree lo pisaría en el workspace y un Creator que
           # lo editara produciría un diff fantasma.
           [ "$b" != "architect.md" ] || continue
+          # `coordinador.md` (AP-166): otro rol de sesión de chat, se lee de
+          # agent-pipeline@main; ningún agente del pipeline lo consume.
+          [ "$b" != "coordinador.md" ] || continue
           cp -f "$f" "docs/agents/$b"
           note "docs/agents/$b"
         done

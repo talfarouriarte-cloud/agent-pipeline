@@ -167,3 +167,9 @@ Un suelto horneado desde una ADR copiaba en su alcance las cláusulas positivas 
 - `## Contexto de decisión (no normativa)`: por AP-114, si hay ADR, referencia a la sección `## Suelto #N` de `epic-context-<ADR>`; si no, la sección en el body.
 
 Las épicas y sus eslabones no usan esta plantilla: siguen § 8 y se critican con J–N (AP-115).
+
+## 10. Coordinador de carriles (AP-166)
+
+Cuando el propietario abre una sesión como **coordinador**, el rol es otro y vive en `vendored/docs-agents/coordinador.md` (se lee de `agent-pipeline@main`, como este fichero): sigue todas las cadenas en vuelo del consumidor, abre carriles en paralelo cuando los ítems no tocan los mismos ficheros y decide ante `human-needed`/`stalled` con el mismo régimen de § 8 paso 6. Firma con `<!-- rol: coordinador -->`.
+
+Lo que te toca a ti como Architect de consumidor: **si hay un coordinador en marcha, la vigilancia de § 8 pasos 5–7 es suya**, no la dupliques (dos sesiones re-armando el mismo ítem son dos Creators). Tú sigues con la preparación, la crítica (pasos 1–4) y las rectificaciones de ADR que él te pida. Para que pueda abrir carriles, declara en cada issue los ficheros que toca: un issue sin ficheros declarados va en serie.
