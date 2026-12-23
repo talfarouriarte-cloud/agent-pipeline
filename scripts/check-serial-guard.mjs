@@ -25,7 +25,9 @@ let COLA = null;
 for (const f of ['vendored/scripts/cola-prioridad.cjs', 'scripts/cola-prioridad.cjs']) {
   if (existsSync(f)) { COLA = requireLocal(resolve(f)); break; }
 }
-const reqInyectado = p => (String(p).endsWith('cola-prioridad.cjs') && COLA ? COLA : requireLocal(p));
+// AP-169: también `en-vuelo.cjs` (dedupe de arm, primer bloque del guard) resuelve al FUENTE.
+const EV = existsSync('vendored/scripts/en-vuelo.cjs') ? requireLocal(resolve('vendored/scripts/en-vuelo.cjs')) : null;
+const reqInyectado = p => (String(p).endsWith('cola-prioridad.cjs') && COLA ? COLA : (String(p).endsWith('en-vuelo.cjs') && EV ? EV : requireLocal(p)));
 
 const wf = yaml.load(readFileSync('.github/workflows/claude-code.yml', 'utf8'));
 let script = null;
@@ -89,6 +91,8 @@ async function guard(world, runId, issue) {
         // `world.guardDone` lista los runs que ya lo pasaron.
         listJobsForWorkflowRun: async p => {
           if ((world.jobsDown || []).includes(p.run_id)) throw new Error('API caída (jobs)');
+          // AP-169: jobs explícitos por run (dedupe de arm: regla de vida).
+          if (world.jobs && world.jobs[p.run_id]) return { data: { jobs: world.jobs[p.run_id] } };
           const status = (world.guardDone || []).includes(p.run_id) ? 'completed' : 'in_progress';
           return { data: { jobs: [{ steps: [{ name: GUARD_STEP, status }] }] } };
         },
@@ -99,7 +103,7 @@ async function guard(world, runId, issue) {
       },
     },
   };
-  const context = { repo: { owner: 'o', repo: 'r' }, runId, workflow: WF, payload: { issue } };
+  const context = { repo: { owner: 'o', repo: 'r' }, runId, workflow: WF, payload: { issue, ...(world.trigger ? { comment: world.trigger } : {}) } };
   const core = { setOutput: (k, v) => { w.outputs[k] = String(v); }, notice: m => w.notices.push(String(m)), warning: m => w.warnings.push(String(m)), info() {} };
   await run({ github, context, core, require: reqInyectado }, { globales: { setTimeout } });
   return w;
@@ -209,11 +213,16 @@ const BANCO = [
       const w = await guard(world, 101, B);
       return w.added.includes('11:en-cola') && w.comments.length === 0;
     }],
-  ['regresión AP-033 Change B: dos arranques del MISMO issue ⇒ cede SIN re-etiquetar',
+  // AP-169 (b): el dedupe por ítem va ANTES del cinturón TOCTOU; el desenlace
+  // de AP-033 Change B se conserva (un `serial-activo`, sin re-etiquetar) y el
+  // rastro del perdedor es ahora `arm-duplicado`.
+  ['regresión AP-033 Change B / AP-169 (b): dos runs vivos del MISMO issue (100 y 101) ⇒ pasa exactamente uno, el 100; el 101 es arm-duplicado sin labels',
     async () => {
       const world = { runs: [armRun(100, A.title, 0), armRun(101, A.title, 1)], issues: [A] };
       const [w1, w2] = [await guard(world, 100, A), await guard(world, 101, A)];
-      return serialCount([w1, w2]) === 1 && w2.outputs.blocked === 'true' && !w2.added.includes('10:stalled') && has(w2, /<!-- serial-guard -->/);
+      return serialCount([w1, w2]) === 1 && w1.outputs.blocked === 'false' && w1.added.includes('10:serial-activo')
+        && w2.outputs.blocked === 'true' && w2.added.length === 0 && w2.removed.length === 0
+        && has(w2, /<!-- arm-duplicado -->/) && has(w2, /Run vivo: \[100\]/);
     }],
   ['regresión: serie ocupada por otro serial-activo ⇒ en-cola (no stalled)',
     async () => {
@@ -284,6 +293,104 @@ const BANCO = [
       return w.outputs.blocked === 'true' && w.added.includes('11:en-cola')
         && has(w, /ya hay un Creator en vuelo \(#3570 \(claude\/issue-3497-x\)\)/);
     }],
+  // ── AP-169 (central#505): dedupe de arm por ítem, independiente de `serial-ok` ──
+  ['AP-169 (a) arm con `serial-ok` sobre N con otro run vivo de N de id menor ⇒ no-op con `arm-duplicado`, sin labels nuevas',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok', 'en-cola']);
+      const world = { runs: [armRun(100, A.title, -23), armRun(101, A.title, 0)], issues: [N] };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'true' && w.added.length === 0 && w.removed.length === 0
+        && w.comments.length === 1 && has(w, /<!-- arm-duplicado -->/) && has(w, /Run vivo: \[100\]/) && !has(w, /<!-- serial-guard -->/);
+    }],
+  ['AP-169 (a-bis) el run vivo es un turno del Creator en el PR de N (rama `claude/issue-N-*`) ⇒ también es duplicado',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok']);
+      const world = { runs: [armRun(100, 'Mi PR de A', -60, { event: 'pull_request_review', head_branch: 'claude/issue-10-20261205-1831' }), armRun(101, A.title, 0)],
+        issues: [N], prs: [{ number: 20, title: 'Mi PR de A', head: { ref: 'claude/issue-10-20261205-1831' } }] };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'true' && has(w, /<!-- arm-duplicado -->/) && w.added.length === 0;
+    }],
+  ['AP-169 (c) arm de N encolado por `serial-guard` (ese run ya terminó) y re-arm con `serial-ok` a los 20 s ⇒ pasa y N pierde `en-cola`',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok', 'en-cola']);
+      const world = { runs: [armRun(101, A.title, 0)], issues: [N],
+        comments: { 10: [{ body: 'ya hay un Creator en vuelo\n\n<!-- serial-guard -->', author_association: 'OWNER' }] } };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && w.removed.includes('10:en-cola') && !has(w, /<!-- arm-duplicado -->/);
+    }],
+  ['AP-169 (n) run 100 de N `in_progress` con `Run Claude Code` `skipped` (lo encoló `check_serial`) y re-arm 101 con `serial-ok` ⇒ pasa y N pierde `en-cola`',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok', 'en-cola']);
+      const world = { runs: [armRun(100, A.title, -20), armRun(101, A.title, 0)], issues: [N],
+        jobs: { 100: [{ name: 'claude', status: 'in_progress', conclusion: null, steps: [
+          { name: GUARD_STEP, status: 'completed', conclusion: 'success' },
+          { name: 'Run Claude Code', status: 'completed', conclusion: 'skipped' },
+          { name: 'Barrido de cola al cierre del job (segunda lectura, AP-062)', status: 'in_progress', conclusion: null }] }] } };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && w.removed.includes('10:en-cola') && !has(w, /<!-- arm-duplicado -->/);
+    }],
+  ['AP-169 run 100 de N con el job del Creator entero `skipped` ⇒ no es contendiente',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok']);
+      const world = { runs: [armRun(100, A.title, -20), armRun(101, A.title, 0)], issues: [N],
+        jobs: { 100: [{ name: 'claude', status: 'completed', conclusion: 'skipped', steps: [] }] } };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+    }],
+  ['AP-169 run 100 de N con su sesión ya terminada (post-steps en curso) y re-arm `audit-rearm-auto`/`rearm-enmienda` del propio run ⇒ el re-arm pasa',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok']);
+      const world = { runs: [armRun(100, A.title, -900), armRun(101, A.title, 0)], issues: [N],
+        jobs: { 100: [{ name: 'claude', status: 'in_progress', conclusion: null, steps: [
+          { name: 'Run Claude Code', status: 'completed', conclusion: 'success' },
+          { name: 'Materializar auditoria-completa (post-step determinista)', status: 'in_progress', conclusion: null }] }] } };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+    }],
+  ['AP-169 disparador de confianza con `rearm-enmienda-run: 100` ⇒ el run 100 no cuenta (exención de `check_flight`)',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok']);
+      const world = { runs: [armRun(100, A.title, -60), armRun(101, A.title, 0)], issues: [N],
+        trigger: { body: '@claude entrega\n\n<!-- rearm-enmienda-run: 100 -->', author_association: 'OWNER' } };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+    }],
+  ['AP-169 (d) N con `serial-activo` y SIN run vivo, arm con `serial-ok` ⇒ pasa (no es `arm-duplicado`)',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok', 'serial-activo']);
+      const world = { runs: [armRun(101, A.title, 0)], issues: [N], flagged: [N] };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+    }],
+  ['AP-169 (d-bis) N con `serial-activo` huérfano y sin run vivo, arm SIN `serial-ok` ⇒ liveness del holder de AP-049 (no `arm-duplicado`)',
+    async () => {
+      const N = iss(10, A.title, ['serial-activo']);
+      const world = { runs: [armRun(101, A.title, 0)], issues: [N], flagged: [N] };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && w.removed.includes('10:serial-activo') && has(w, /<!-- serial-holder-muerto -->/) && !has(w, /<!-- arm-duplicado -->/);
+    }],
+  ['AP-169 (m) `serial-ok` sobre N con OTRO issue en vuelo ⇒ pasa, como hoy',
+    async () => {
+      const N = iss(11, B.title, ['serial-ok']);
+      const world = { runs: [armRun(100, A.title, -60), armRun(101, B.title, 0)], issues: [A, N], flagged: [A],
+        prs: [{ number: 900, title: 'PR de A', head: { ref: 'claude/issue-10-x' } }] };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+    }],
+  ['AP-169 fail-open: jobs del run de N ilegibles ⇒ no es duplicado (guard de siempre) y aviso',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok']);
+      const world = { runs: [armRun(100, A.title, -20), armRun(101, A.title, 0)], issues: [N], jobsDown: [100] };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/) && w.warnings.some(m => /arm duplicado: jobs del run 100 ilegibles/.test(m));
+    }],
+  ['AP-169 un run `queued` de N sin jobs pasada la gracia (cascarón) ⇒ no es contendiente',
+    async () => {
+      const N = iss(10, A.title, ['serial-ok']);
+      const world = { runs: [armRun(100, A.title, -600, { status: 'queued' }), armRun(101, A.title, 0)], issues: [N], jobs: { 100: [] } };
+      const w = await guard(world, 101, N);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+    }],
   ['traza: cada run menor evaluado deja notice con su motivo (exento, fuera-de-ventana)',
     async () => {
       const world = { runs: [armRun(90, A.title, -15 * 60), armRun(100, AUD.title, 0), armRun(101, B.title, 2)], issues: [A, B, AUD] };
@@ -297,4 +404,4 @@ for (const [nombre, fn] of BANCO) {
   try { if (!(await fn())) rojos.push(nombre); } catch (e) { rojos.push(`${nombre}: excepción ${e.message}`); }
 }
 if (rojos.length) { console.error('CHECK-SERIAL-GUARD ROJO:'); rojos.forEach(e => console.error('  - ' + e)); process.exit(1); }
-console.log(`check-serial-guard verde: ${BANCO.length} casos del guard serial (AP-033 Change B + cinturón cruzado AP-097 + AP-122).`);
+console.log(`check-serial-guard verde: ${BANCO.length} casos del guard serial (AP-033 Change B + cinturón cruzado AP-097 + AP-122 + dedupe por ítem AP-169).`);

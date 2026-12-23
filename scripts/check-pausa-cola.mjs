@@ -154,7 +154,9 @@ if (existsSync(CC)) {
 }
 // `require` inyectado: cualquier ruta a `cola-prioridad.cjs` resuelve al módulo
 // fuente (en Actions vive en `.cola-central/` o en `scripts/`).
-const reqInyectado = (p) => (String(p).endsWith('cola-prioridad.cjs') ? m : require(p));
+// AP-169: también `en-vuelo.cjs` (dedupe de arm del guard serial) resuelve al FUENTE.
+const EV_FUENTE = existsSync('vendored/scripts/en-vuelo.cjs') ? require(resolve('vendored/scripts/en-vuelo.cjs')) : null;
+const reqInyectado = (p) => (String(p).endsWith('cola-prioridad.cjs') ? m : (String(p).endsWith('en-vuelo.cjs') && EV_FUENTE ? EV_FUENTE : require(p)));
 async function guard(R, issueNumber, armBody, { epica = false } = {}) {
   const run = cargarStep(guardScript, 'check_serial');
   const i = R.st.get(issueNumber);

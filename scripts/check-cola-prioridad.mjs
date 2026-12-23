@@ -357,7 +357,9 @@ if (existsSync(CCW)) {
   caso('claude-code: steps `check_serial`, `check_pause` y `check_chain` presentes', !!(steps.check_serial && steps.check_pause && steps.check_chain));
 }
 // `require` inyectado: cualquier ruta a `cola-prioridad.cjs` resuelve al módulo fuente.
-const reqInyectado = (p) => (String(p).endsWith('cola-prioridad.cjs') ? m : require(p));
+// AP-169: también `en-vuelo.cjs` (dedupe de arm del guard serial) resuelve al FUENTE.
+const EV_FUENTE = existsSync('vendored/scripts/en-vuelo.cjs') ? require(resolve('vendored/scripts/en-vuelo.cjs')) : null;
+const reqInyectado = (p) => (String(p).endsWith('cola-prioridad.cjs') ? m : (String(p).endsWith('en-vuelo.cjs') && EV_FUENTE ? EV_FUENTE : require(p)));
 async function correrStep(id, R, issueNumber, armBody, { epica = false } = {}) {
   const run = cargarStep(steps[id], id);
   const i = R.st.get(issueNumber);
@@ -453,7 +455,10 @@ if (existsSync(EM) && existsSync(CC)) {
   const cc = readFileSync(CC, 'utf8');
   const cuerpo = (src, desde, hasta) => { const a = src.indexOf(desde); const b = src.indexOf(hasta, a + 1); return a === -1 ? '' : src.slice(a, b === -1 ? undefined : b); };
   caso('epic-merge: carga `cola-prioridad.cjs` del checkout sparse', /require\(`[^`]*\.epic-merge-central\/vendored\/scripts\/cola-prioridad\.cjs`\)/.test(em));
-  caso('epic-merge `armQueue`: elige la cabeza con el orden del módulo', /ordenCola\(queued\)\)\[0\]/.test(cuerpo(em, 'async function armQueue(', 'async function armRecienteDeOtroJob')));
+  const aq = cuerpo(em, 'async function armQueue(', 'async function armRecienteDeOtroJob');
+  caso('epic-merge `armQueue`: elige la cabeza con el orden del módulo', /const orden = await ordenCola\(queued\);/.test(aq));
+  caso('epic-merge `armQueue` (AP-169): relee las labels del candidato con `primerVigente` antes de publicar',
+    /COLA\.primerVigente\(\{ github, owner, repo, items: orden,/.test(aq) && aq.indexOf('COLA.primerVigente(') < aq.indexOf('<!-- arm-de-cola -->'));
   caso('epic-merge `sweepQueueAtExit`: delega la elección en `armQueue`', /await armQueue\(/.test(cuerpo(em, 'async function sweepQueueAtExit(', '// Helper: label de estado')));
   caso('epic-merge `ordenCola`: usa `ordenarConSuspension`', /COLA\.ordenarConSuspension\(/.test(em));
   caso('epic-merge `cederAUrgente`: usa `cederEslabon`', /COLA\.cederEslabon\(/.test(cuerpo(em, 'async function cederAUrgente(', 'async function postStateClose(')));
@@ -474,6 +479,16 @@ if (existsSync(EM) && existsSync(CC)) {
   caso('claude-code: checkout sparse `.cola-central` del módulo', /path: \.cola-central/.test(cc));
   caso('claude-code `popQueue`: orden del módulo', /COLA\.ordenarConSuspension\(/.test(cuerpo(cc, 'async function popQueue(', 'core.setOutput(\'armed\'')));
   caso('claude-code «Barrido de cola al cierre»: orden del módulo', /COLA\.ordenarConSuspension\(/.test(cuerpo(cc, '- name: Barrido de cola al cierre del job', 'barrido de cola al cierre falló')));
+  for (const [n, txt] of [['popQueue', cuerpo(cc, 'async function popQueue(', 'core.setOutput(\'armed\'')], ['«Barrido de cola al cierre»', cuerpo(cc, '- name: Barrido de cola al cierre del job', 'barrido de cola al cierre falló')]]) {
+    caso(`claude-code ${n} (AP-169): relee las labels del candidato con \`primerVigente\` antes de publicar`,
+      /COLA\.primerVigente\(\{ github, owner, repo, items: orden,/.test(txt) && txt.indexOf('COLA.primerVigente(') < txt.indexOf('<!-- arm-de-cola -->'));
+  }
+  // AP-169 (punto 5): el barrido NO excluye el job del Auditor (corre tras el
+  // post-step que materializa `audit-verdict`), así que el veredicto libera la cola.
+  const ifBarrido = cuerpo(cc, '- name: Barrido de cola al cierre del job', 'uses: actions/github-script');
+  const iAud = cc.indexOf('- name: Materializar auditoria-completa'), iBar = cc.indexOf('- name: Barrido de cola al cierre del job');
+  caso('claude-code (AP-169): el «Barrido de cola al cierre» corre tras el post-step de auditoría y su `if` no excluye auditorías',
+    iAud !== -1 && iAud < iBar && /always\(\)/.test(ifBarrido) && !/auditoria/.test(ifBarrido));
   const ln = cuerpo(cc, '- name: Launch next epic issue', '- name: Barrido de cola al cierre del job');
   caso('claude-code step `launch_next`: cede ANTES de postear el `@claude`', ln.indexOf('COLA.cederEslabon(') !== -1 && ln.indexOf('COLA.cederEslabon(') < ln.lastIndexOf('body: \'@claude\''));
   caso('claude-code step `launch_next`: respeta una suspensión previa ANTES de postear el `@claude` (o el parche pendiente lo trae)',
@@ -510,6 +525,9 @@ if (existsSync(WD)) {
   const iOwn = scan.indexOf('const ownOrphanPR'), iDep = scan.indexOf('COLA.dependenciasAbiertas('), iSos = scan.indexOf('if (!freshSuspicion)');
   caso('watchdog scan (AP-126): `en-cola` con `depende-de` abierto se salta ANTES de la sospecha/`cola-huerfana`', iOwn !== -1 && iOwn < iDep && iDep < iSos);
   caso('watchdog scan (AP-126): la exención no aplica con el propio PR huérfano (interbloqueo AP-048)', /if \(!ownOrphanPR && COLA && COLA\.dependenciasAbiertas\)/.test(scan));
+  const iPv = scan.indexOf('COLA.panelesEnVuelo(');
+  caso('watchdog scan (AP-169): `en-cola` con panel en vuelo se salta ANTES de la sospecha/`cola-huerfana`, sin el propio PR huérfano',
+    iOwn < iPv && iPv < iSos && /if \(!ownOrphanPR && COLA && COLA\.panelesEnVuelo\)/.test(scan));
 }
 
 // ══ AP-143 · `serial-ok` simétrico en la titularidad de la serie (central#421) ══
@@ -593,6 +611,126 @@ const pr = (number, ref) => ({ number, head: { ref } });
       /\(COLA && COLA\.titularesSerie\)/.test(txt) && /COLA\.titularesSerie\(\{ github,/.test(txt)
       && (/startsWith\('claude\/'\)/.test(txt) || /: openAgentPRs/.test(txt)));
   }
+}
+
+// ══ AP-169 (central#505) · relectura del candidato y salto por panel en vuelo ══
+const hace = (min) => new Date(Date.now() - min * 60000).toISOString();
+const VUELO = (p) => `**claude-code · guard de panel · panel en vuelo**\n\n${m.marcaPanelEnVuelo(p)}`;
+const VERDICT = 'Informe final.\n\n<!-- audit-verdict: findings -->';
+// Barrido REAL de `claude-code.yml` por el cargador (no tiene `id`: por nombre).
+let barridoScript = null;
+if (existsSync(CCW)) {
+  const wf = yaml.load(readFileSync(CCW, 'utf8'));
+  for (const job of Object.values(wf.jobs || {})) for (const st of job.steps || []) if (/^Barrido de cola al cierre del job/.test(st.name || '')) barridoScript = st.with && st.with.script;
+}
+async function barrido(R) {
+  if (!barridoScript) return undefined;
+  const run = cargarStep(barridoScript, 'barrido');
+  const antes = new Map([...R.st.values()].map((i) => [i.number, i.comments.length]));
+  const core = { setOutput() {}, notice() {}, info() {}, warning() {} };
+  await run({ github: R.github, context: { repo: { owner: R.owner, repo: R.repo }, runId: 900, workflow: 'Claude Code', payload: {} }, core, require: reqInyectado });
+  const armado = [...R.st.values()].find((i) => i.comments.slice(antes.get(i.number)).some((c) => /<!-- arm-de-cola -->/.test(c.body)));
+  return armado ? armado.number : null;
+}
+// Pop con relectura, tal y como lo hacen ahora `armQueue`/`popQueue`/el barrido.
+async function popVigente(R) {
+  const orden = await m.ordenarConSuspension({ ...R, items: await m.leerCola(R) });
+  const { next } = await m.primerVigente({ ...R, items: orden });
+  if (!next) return null;
+  await R.github.rest.issues.removeLabel({ owner: R.owner, repo: R.repo, issue_number: next.number, name: 'en-cola' });
+  await R.github.rest.issues.createComment({ owner: R.owner, repo: R.repo, issue_number: next.number, body: `@claude arranca — turno de cola.\n\n<!-- arm-de-cola -->` });
+  return next.number;
+}
+async function liberar(R) {
+  const r = await m.liberarCola({ ...R, armar: async () => {} });
+  return r.accion === 'armado' ? r.numero : null;
+}
+
+// (f) emisor de cola con candidato que ya no lleva `en-cola` ⇒ lo salta y arma el siguiente.
+// La foto de la cola (lista leída) aún lo trae; el `issues.get` del candidato ya no.
+{
+  const mundo = () => repoFalso([
+    { number: 60, created_at: T(1), labels: ['en-cola'] },
+    { number: 61, created_at: T(2), labels: ['en-cola'] },
+  ]);
+  const R = mundo();
+  const foto = await m.leerCola(R);
+  R.st.get(60).labels = R.st.get(60).labels.filter((l) => l !== 'en-cola');   // salió por `serial-ok` entre la lectura y el arm
+  const avisos = [];
+  const { next, descartados } = await m.primerVigente({ ...R, items: await m.ordenarConSuspension({ ...R, items: foto }), warn: (w) => avisos.push(w) });
+  caso('AP-169 (f) `primerVigente`: candidato sin `en-cola` ⇒ lo salta y elige el siguiente', next && next.number === 61 && descartados.map((x) => x.number).join() === '60');
+  caso('AP-169 (f) …con aviso de la relectura', avisos.some((w) => /#60 ya no es candidato \(sin `en-cola`\)/.test(w)));
+  const Rs = mundo();
+  Rs.st.get(60).labels.push('serial-activo');
+  caso('AP-169 (f) candidato con `serial-activo` (ya armado) ⇒ el pop lo salta y arma #61', (await popVigente(Rs)) === 61);
+  // Foto rancia: la lista `labels=en-cola` aún trae a #60, su `issues.get` ya no.
+  const rancio = () => {
+    const R = mundo();
+    const lf = R.github.rest.issues.listForRepo;
+    const fotoP = lf({ state: 'open', labels: 'en-cola' });
+    R.github.rest.issues.listForRepo = async (q) => (q.labels === 'en-cola' ? fotoP : lf(q));
+    return fotoP.then(() => { R.st.get(60).labels = R.st.get(60).labels.filter((l) => l !== 'en-cola'); return R; });
+  };
+  caso('AP-169 (f) …`liberarCola` con foto rancia lo salta y arma #61', (await liberar(await rancio())) === 61);
+  const b = await barrido(await rancio());
+  caso('AP-169 (f) …«Barrido de cola al cierre» real con foto rancia lo salta y arma #61', b === undefined || b === 61);
+  // Relectura fallida ⇒ fail-open (se arma la cabeza, como antes).
+  const Rr = repoFalso([{ number: 60, created_at: T(1), labels: ['en-cola'] }], { getRoto: true });
+  caso('AP-169 (f) relectura fallida ⇒ fail-open: arma la cabeza', (await m.primerVigente({ ...Rr, items: await m.leerCola(Rr) })).next.number === 60);
+}
+
+// (j)/(k)/(l) salto por `panel-en-vuelo`, en el punto común (`ordenarConSuspension`)
+// y en los caminos que lo usan: pop (`armQueue`/`popQueue`), «Barrido de cola al
+// cierre» real y `liberarCola`.
+{
+  const mundo = ({ verdictP = false, conQ = false, edadP = 20 } = {}) => {
+    const R = repoFalso([
+      { number: 70, created_at: hace(edadP), labels: ['auditoria'] },
+      { number: 71, created_at: T(1), labels: ['en-cola', 'epica'] },
+      { number: 72, created_at: T(2), labels: ['en-cola'] },
+      ...(conQ ? [{ number: 73, created_at: hace(1), labels: ['auditoria'] }] : []),
+    ]);
+    R.st.get(71).comments.push({ id: 1, body: VUELO(70), author_association: 'OWNER', created_at: hace(19) });
+    if (verdictP) R.st.get(70).comments.push({ id: 2, body: VERDICT, author_association: 'OWNER', created_at: hace(1) });
+    return R;
+  };
+  const caminos = [['pop (armQueue/popQueue)', popVigente], ['liberarCola', liberar], ['«Barrido de cola al cierre»', barrido]];
+  for (const [n, f] of caminos) {
+    const R = mundo();
+    const r = await f(R);
+    caso(`AP-169 (j) cola [A con panel-en-vuelo #P sin veredicto, B] ⇒ arma B y A sigue en-cola — ${n}`,
+      (r === undefined) || (r === 72 && lbl(71, R).includes('en-cola') && !/<!-- arm-de-cola -->/.test(coment(71, R))));
+    const Rk = mundo({ verdictP: true });
+    const rk = await f(Rk);
+    caso(`AP-169 (k) la misma cola con \`audit-verdict\` en P ⇒ arma A — ${n}`, (rk === undefined) || rk === 71);
+    const Rl = mundo({ verdictP: true, conQ: true });
+    const rl = await f(Rl);
+    caso(`AP-169 (l) P con veredicto y OTRA auditoría Q recién abierta sin veredicto ⇒ arma A — ${n}`, (rl === undefined) || rl === 71);
+  }
+  const orden = await m.ordenarConSuspension({ ...mundo(), items: await m.leerCola(mundo()) });
+  caso('AP-169 (j) …el saltado se cita en el arm (`Saltados: #71 (panel en vuelo #70)`)', /Saltados: #71 \(panel en vuelo #70\)/.test(m.describir(orden[0])));
+  const R6 = mundo({ edadP: 7 * 60 });
+  caso('AP-169 (j-bis) P de 7 h ⇒ ya no retiene: arma A', (await popVigente(R6)) === 71);
+  const Rc = mundo(); Rc.st.get(70).state = 'closed';
+  caso('AP-169 (j-bis) P cerrado ⇒ ya no retiene: arma A', (await popVigente(Rc)) === 71);
+  const Rf = mundo();
+  const getOrig = Rf.github.rest.issues.get;
+  Rf.github.rest.issues.get = async (p) => { if (p.issue_number === 70) throw new Error('502'); return getOrig(p); };
+  const av = [];
+  const of = await m.ordenarConSuspension({ ...Rf, items: await m.leerCola(Rf), warn: (w) => av.push(w) });
+  caso('AP-169 (j-bis) lectura de P fallida ⇒ no se salta (fail-open) y aviso', of[0].number === 71 && av.some((w) => /panel #70 ilegible/.test(w)));
+  // Marcador de autor no confiable o citado en código ⇒ no retiene.
+  const Rn = mundo(); Rn.st.get(71).comments[0].author_association = 'NONE';
+  caso('AP-169 (j-bis) `panel-en-vuelo` de autor no confiable ⇒ no retiene', (await popVigente(Rn)) === 71);
+  // Cesión: una urgente con panel en vuelo NO suspende el eslabón (nada de suspensión espuria).
+  const Ru = repoFalso([
+    { number: 70, created_at: hace(20), labels: ['auditoria'] },
+    { number: 8, created_at: T(2), labels: ['en-cola', 'prioridad:urgente'] },
+    { number: 11, created_at: T(3), labels: ['epica'] },
+  ]);
+  Ru.st.get(8).comments.push({ id: 1, body: VUELO(70), author_association: 'OWNER', created_at: hace(19) });
+  caso('AP-169 cesión: urgente con panel en vuelo ⇒ `cederEslabon` devuelve null',
+    (await m.cederEslabon({ ...Ru, siguiente: 11, origen: 'merge de #10', origenNum: 10 })) === null && !lbl(11, Ru).includes('en-cola'));
 }
 
 // ── Copias: la del consumidor (`scripts/`) es la del central ───────────────
