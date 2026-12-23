@@ -82,7 +82,7 @@ Para cambiar el modelo primario de un rol sin tocar el central ni el stub del co
 - Solo cambia `--model`. El `--fallback-model` no se toca, y no salta por cuota agotada: solo cuando el modelo está sobrecargado o no disponible.
 - Un modelo que no esté en `templates/model-costs.json` sale «sin precio» en el ledger del Auditor: antes de usar uno nuevo, pide al Architect central que lo añada.
 - Para saber por qué murió una sesión al nacer, busca en las anotaciones del job la línea `llm-error:` (mensaje de error del execution file, AP-112).
-- **Credencial de Claude ausente (AP-171).** Un issue `human-needed` con `<!-- pipeline-credential-ausente -->` dice que el secreto del modo activo (`PIPELINE_CLAUDE_AUTH=api` ⇒ `ANTHROPIC_API_KEY`; si no, `CLAUDE_CODE_OAUTH_TOKEN`) llega vacío al reusable. Pon el secreto en el repo (y en el stub si no lo pasa). No re-armes nada a mano: lo retenido (`credencial-retenido`) lo re-arma solo el siguiente preflight verde o el siguiente tick del Watchdog, que cierra la escalada.
+- **Credencial de Claude ausente (AP-171).** Un issue `human-needed` con `<!-- pipeline-credential-ausente -->` dice que el secreto del modo activo (`PIPELINE_CLAUDE_AUTH=api` ⇒ `ANTHROPIC_API_KEY`; si no, `CLAUDE_CODE_OAUTH_TOKEN`) llega vacío al reusable. Pon el secreto en el repo (y en el stub si no lo pasa). No re-armes nada a mano: lo retenido (`credencial-retenido`) lo re-arma solo el siguiente preflight verde o el siguiente tick del Watchdog, que cierra la escalada. No quites `human-needed` ni cierres la escalada: la recuperación la busca por esa label y la cierra ella; sin la label los retenidos quedan huérfanos y la siguiente ventana sin credencial abre otra.
 
 
 ## 7. Crítica del issue antes del arm (AP-113 / AP-116)

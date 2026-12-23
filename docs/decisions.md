@@ -4797,7 +4797,7 @@ El PR citaba `AP-166` para este registro; ese número lo tomó central#529 (rol 
 
 **Enmienda.** AP-091 (qué prueba el preflight del Creator); anotada en AP-091.
 
-**Términos de AP-099.** (a) re-arms humanos tras una ventana sin credencial; (b) sesiones NULO de esa ventana. Par de calidad: no aplica (muertes de coste 0 antes del LLM); se vigila que el preflight no aborte con la credencial presente. Riesgo residual declarado: dos recuperaciones concurrentes (Creator y `detect`) pueden duplicar un re-arm; lo corta el dedupe por issue de AP-169.
+**Términos de AP-099.** (a) re-arms humanos tras una ventana sin credencial; (b) sesiones NULO de esa ventana. Par de calidad: no aplica (muertes de coste 0 antes del LLM); se vigila que el preflight no aborte con la credencial presente. Riesgo residual declarado: dos recuperaciones concurrentes (Creator y `detect`) pueden duplicar un re-arm; lo corta el dedupe por issue de AP-169. Lo mismo si el re-arm se publica y falla su anotación `credencial-rearm` (el tick siguiente lo repite). La escalada se busca entre los `human-needed` abiertos: quitarle la label la deja huérfana, así que el texto de la escalada y `architect.md` § 6 piden no quitarla ni cerrar el issue.
 
 **Criterio falsable (siguiente cambio de modo o de secreto, o mensual de enero).** 0 `stalled` y 0 `audit-rearm-auto` gastados por credencial ausente; 0 re-arms humanos de ítems anotados como `credencial-retenido`; 0 abortos con el secreto del modo activo presente.
 
