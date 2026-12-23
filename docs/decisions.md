@@ -4675,3 +4675,30 @@ El PR citaba `AP-166` para este registro; ese número lo tomó central#529 (rol 
 **Criterio falsable (mensual de enero, asesoramiento).** 0 comentarios `watchdog-circuit-breaker` en ítems con algún PR de su cadena mergeado entre las dos últimas escaladas. Banco verde.
 
 **Fecha.** 2026-12-23.
+
+## AP-168 — Aceptar una divergencia con el ADR abre su rectificación, y el Auditor la deriva al Architect en vez de a la persona; enmienda AP-131 (camino de la cuantitativa «informativa») (2026-12-23)
+
+**Contexto.** central#527, P0 de asesoramiento#5493 (antes #5472; evidencia nueva #5547/#5600). Ruling de la revisión mensual del 2026-12-23, posición 46, corregido tras las rondas 1 y 2 de crítica. Dos canales aceptan que el árbol diverja de una cláusula de ADR o de ley sin dejar dueño de la rectificación: una `autonomous-decision` de architect-resolve y un LGTM del Reviewer que describe la divergencia en prosa, sin `adr-divergence`. El Auditor lo encuentra después y, por `epic-auditor.md` Protocolo §3 y §4 («≥1 semántico» ⇒ `needs-human`), escala a la persona: en asesoramiento#5472 abrió él las rectificaciones (#5474–#5476) y la cadena siguió; en #5493 puso `needs-human` y el panel quedó con 3 decisiones para el propietario. Lo segundo para la cadena por un trabajo que es del Architect.
+
+**Decisión.**
+1. **Unidad de rectificación** (`resolver-protocol.md` § «Aceptar una divergencia abre su rectificación»): un issue por ADR afectado; si ya hay uno abierto para ese ADR, la cláusula nueva va ahí como comentario. Una cláusula de la ley va en el issue del ADR que su viñeta cita como origen; sin ADR citado, un issue por fichero de tema de la ley. Sin armar y sin mención al agente. Label `rectificacion` si `gh api repos/<o>/<r>/labels/rectificacion` da 200; con 404, sin label y con «Rectificación pendiente» al inicio del título. Body: `Origen: #<ítem>`, cláusula verbatim con su etiqueta, lo que hace el árbol (`fichero:línea`) y la redacción propuesta.
+2. **architect-resolve** (`watchdog.md` § «Régimen autónomo — architect-resolve» y `resolver-protocol.md`): la `autonomous-decision` que acepta que el árbol no cumpla una cláusula citada de ADR o de ley abre en la misma sesión esos issues y los enlaza con una línea propia por issue, `<!-- rectificacion-abierta: #<n> -->`. Sin cláusula citada, no aplica.
+3. **Reviewer** (`reviewer.md`, válvula «solo CUALITATIVO»): ante una divergencia cualitativa sin `adr-divergence` en el hilo, el veredicto es `REVIEW` pidiendo el marcador, no LGTM en prosa; el `REVIEW` dice que el Creator alinea el código o, solo si la divergencia es deliberada, la declara con `adr-divergence` (la salida por defecto sigue siendo alinear el código; nit 🟡 de la revisión). La cuantitativa sigue 🔴 sin válvula.
+4. **Auditor** (`epic-auditor.md`): §3 «Semántico» abre (o completa) el issue de rectificación y lo enlaza con `rectificacion-abierta`; §4: `needs-human` con > 3 huecos (sin cambio) o con ≥ 1 semántico SIN rectificación abierta al publicar el informe; si la decisión es de producto o de modelo y no hay cláusula que rectificar, `needs-human` con la decisión nombrada en una línea.
+5. **`protocol.md`**: fila `<!-- rectificacion-abierta: #<n> -->` (emisor architect-resolve y Auditor; consumidor Auditor —umbral de §4— y Architect).
+6. **Banco** `scripts/check-mandatos.mjs` (caso f): `RUTAS` gana `watchdog.md`, `reviewer.md`, `resolver-protocol.md` y `protocol.md`; siete literales (uno en `watchdog.md`, uno en `resolver-protocol.md`, uno en `reviewer.md`, tres en `epic-auditor.md`, la fila de `protocol.md`), cada uno con su mutación roja, más una mutación que reintroduce el camino de AP-131 a `needs-human`.
+
+**Decisiones del Creator declaradas.**
+- *Forma del marcador*: el ruling lo nombra sin forma literal (el HTML se perdió en el canal); se fija `<!-- rectificacion-abierta: #<n> -->`, una línea por issue.
+- *Espejo `docs/agents/`* (punto 7 del ruling): en el central esos ficheros no están trackeados (los sirve el graft en runtime, AP-009; solo los `*-annex.md` lo están), así que no hay copia que actualizar en el PR.
+- *Código que debe alinearse al ADR* (no bloqueante de la ronda 3): el §3 nuevo cubre toda divergencia semántica; si lo que debe moverse es el código y no el ADR, la «redacción propuesta» lo dice y decide el Architect. La frase de `epic-auditor.md` sobre la divergencia no declarada («correctivo si el código debe alinearse…») no cambia.
+
+**Qué NO.** Sin cambios de workflow, de labels del central ni de presupuestos. La rectificación no se arma. No cambia cuándo el Creator declara `adr-divergence` ni el umbral de «> 3 huecos».
+
+**Enmiendas.** A AP-131: la cláusula cuantitativa «informativa» sigue siendo semántica, pero sigue el §3 nuevo (issue de rectificación, sin `needs-human`) en vez del camino de §4.
+
+**Términos de AP-099.** (a) autonomía: paneles con `audit-p0` por `needs-human`. Par de calidad: fuga de especificación a la auditoría, que no debe subir; divergencias aceptadas sin rectificación abierta, que deben bajar a cero.
+
+**Criterio falsable (mensual de enero, asesoramiento).** 0 paneles `needs-human` cuya causa sea una divergencia con ADR o ley que tenga issue de rectificación; toda `autonomous-decision` que **acepte una divergencia** con una cláusula citada de ADR o de ley lleva `rectificacion-abierta` (muestra completa del mes; una decisión que cita una cláusula para aplicarla no lleva el marcador ni entra en la muestra — [B] de la crítica ronda 3, enmienda del Architect central#527 `7998168935`).
+
+**Fecha.** 2026-12-23.

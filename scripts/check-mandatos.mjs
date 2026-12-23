@@ -10,7 +10,11 @@
 //      y `estado-arbol-medido`;
 //  (d) architect.md §4 tiene `docs/archive/<nombre>-SKILL.md` y el fichero no
 //      contiene `_archive`;
-//  (e) epic-auditor.md tiene `contextos de épica cargables sin épica viva`.
+//  (e) epic-auditor.md tiene `contextos de épica cargables sin épica viva`;
+//  (f) aceptar una divergencia abre su rectificación (AP-168, central#527):
+//      watchdog.md y resolver-protocol.md (architect-resolve), reviewer.md
+//      (REVIEW sin `adr-divergence`), epic-auditor.md (§3, §4 y la frase de
+//      AP-131) y la fila `rectificacion-abierta` de protocol.md.
 // Además se ejercita a sí mismo: cada literal revertido en memoria tiene que
 // poner el banco ROJO (criterio falsable de la pieza 6).
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
@@ -21,7 +25,22 @@ const RUTAS = {
   critic: 'vendored/docs-agents/critic.md',
   auditor: 'vendored/docs-agents/epic-auditor.md',
   diseno: 'vendored/skills/proceso-diseño-SKILL.md',
+  watchdog: 'vendored/docs-agents/watchdog.md',
+  reviewer: 'vendored/docs-agents/reviewer.md',
+  resolver: 'vendored/docs-agents/resolver-protocol.md',
+  protocol: 'vendored/docs-agents/protocol.md',
 };
+
+// (f) AP-168: [clave, literal, descripción].
+const RECTIFICACION = [
+  ['watchdog', 'abre en la misma sesión un issue de rectificación', 'watchdog.md: architect-resolve abre la rectificación'],
+  ['resolver', '## Aceptar una divergencia abre su rectificación (AP-168)', 'resolver-protocol.md: sección de la rectificación'],
+  ['reviewer', 'el veredicto es `REVIEW` pidiendo el marcador, nunca LGTM con la divergencia descrita en prosa', 'reviewer.md: REVIEW sin `adr-divergence`'],
+  ['auditor', '→ NO es correctivo tuyo: abre el issue de rectificación', 'epic-auditor.md §3: el semántico abre rectificación'],
+  ['auditor', '≥1 semántico que NO tenga issue de rectificación abierto', 'epic-auditor.md §4: umbral sin el semántico con rectificación'],
+  ['auditor', 'sigue §3 (issue de rectificación, sin correctivo tuyo; AP-131', 'epic-auditor.md: AP-131 sigue §3'],
+  ['protocol', '| `<!-- rectificacion-abierta: #<n> -->`', 'protocol.md: fila `rectificacion-abierta`'],
+];
 
 const ENCABEZADOS = [
   '## Alcance',
@@ -62,6 +81,10 @@ function comprobar(t) {
   if (s4 === null || !s4.includes('docs/archive/<nombre>-SKILL.md')) fallos.push('(d) architect.md §4 sin `docs/archive/<nombre>-SKILL.md`');
   if (t.architect.includes('_archive')) fallos.push('(d) architect.md contiene `_archive`');
   if (!t.auditor.includes('contextos de épica cargables sin épica viva')) fallos.push('(e) epic-auditor.md sin «contextos de épica cargables sin épica viva»');
+  for (const [k, lit, desc] of RECTIFICACION) {
+    if (!t[k].includes(lit)) fallos.push(`(f) ${desc} — falta «${lit}»`);
+  }
+  if (t.auditor.includes('sigue el camino de §4 (`needs-human`')) fallos.push('(f) epic-auditor.md conserva el camino de AP-131 a §4 (`needs-human`)');
   return fallos;
 }
 
@@ -89,6 +112,8 @@ const MUTACIONES = [
   ['d: sin destino', t => ({ ...t, architect: t.architect.replace('docs/archive/<nombre>-SKILL.md', 'docs/otro') })],
   ['d: con _archive', t => ({ ...t, architect: t.architect + '\n.claude/skills/_archive/\n' })],
   ['e: sin métrica', t => ({ ...t, auditor: t.auditor.replace('contextos de épica cargables sin épica viva', 'x') })],
+  ...RECTIFICACION.map(([k, lit, desc]) => [`f: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
+  ['f: AP-131 vuelve a §4', t => ({ ...t, auditor: t.auditor + '\nsigue el camino de §4 (`needs-human`, sin correctivo tuyo)\n' })],
 ];
 for (const [nombre, mutar] of MUTACIONES) {
   if (comprobar(mutar(textos)).length === 0) {
@@ -97,4 +122,4 @@ for (const [nombre, mutar] of MUTACIONES) {
   }
 }
 
-console.log(`check-mandatos verde: 5 literales presentes y ${MUTACIONES.length} mutaciones rojas.`);
+console.log(`check-mandatos verde: ${5 + RECTIFICACION.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);

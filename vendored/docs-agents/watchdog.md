@@ -91,6 +91,15 @@ igualmente con su mejor juicio, publicando el racional con
 Después ACTÚA: re-dimensiona según la heurística de partición si el stall
 es de tamaño, quita `stalled`, arma la continuación y sigue la cadena.
 
+**Aceptar una divergencia abre su rectificación en la misma sesión (AP-168).**
+Si tu `<!-- autonomous-decision -->` acepta que el árbol no cumpla una cláusula
+citada de un ADR o de la ley, abre en la misma sesión un issue de rectificación
+por ADR afectado, con la unidad y el formato de `resolver-protocol.md` §
+«Aceptar una divergencia abre su rectificación», y enlázalo en la decisión con
+una línea propia por issue: `<!-- rectificacion-abierta: #<n> -->`. La
+rectificación queda sin armar: la decide y la redacta el Architect del repo.
+Sin cláusula de ADR o de ley citada, no aplica.
+
 **Escalada del Creator CON PR abierto (`creator-escalated`, AP-017).** Si el
 `stalled` viene de un PR que lleva `estado:esperando-architect` (el Creator
 escaló una decisión derivable-por-Architect DESDE DENTRO del loop de PR — gate
