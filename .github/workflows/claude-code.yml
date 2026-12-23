@@ -2599,6 +2599,10 @@ jobs:
         run: |
           set -euo pipefail
           echo "wip=false" >> "$GITHUB_OUTPUT"
+          # AP-177: qué hizo el step, para «Re-convocar al Reviewer tras el push
+          # residual». Este step no escribe labels por eso.
+          echo "empujo=false" >> "$GITHUB_OUTPUT"
+          echo "pr_previo=false" >> "$GITHUB_OUTPUT"
           BRANCH=$(git branch --show-current || true)
           BASE="$IN_DEFAULT_BRANCH"
           case "$BRANCH" in claude/*) ;; *) echo "rama '$BRANCH' fuera del patrón claude/*: nada que rescatar"; exit 0;; esac
@@ -2725,11 +2729,19 @@ jobs:
             WIP=true
           fi
           echo "rescatando $BRANCH (WIP=$WIP, commits residuales previos=$AHEAD)"
+          OLD_HEAD=$(git rev-parse -q --verify "origin/$BRANCH" 2>/dev/null || true)
           out=$(git push "$REPO_URL" "HEAD:refs/heads/$BRANCH" 2>&1) || fail "push" "$out"
           PUSHED=true; SHA=$(git rev-parse --short HEAD)
+          # AP-177: `empujo` = el head remoto de la rama cambió en este step;
+          # `pr_previo` = el PR ya existía antes del step (uno que abre el propio
+          # rescate convoca por `opened` y por open-review-failsafe).
+          NEW_HEAD=$(git rev-parse HEAD)
+          echo "pr=$PR" >> "$GITHUB_OUTPUT"
+          echo "head=$NEW_HEAD" >> "$GITHUB_OUTPUT"
+          [ "$OLD_HEAD" = "$NEW_HEAD" ] || echo "empujo=true" >> "$GITHUB_OUTPUT"
+          [ -z "$PR" ] || echo "pr_previo=true" >> "$GITHUB_OUTPUT"
           if [ "$WIP" = "true" ]; then
             echo "wip=true" >> "$GITHUB_OUTPUT"
-            echo "pr=$PR" >> "$GITHUB_OUTPUT"
             LIST=$(printf -- '- `%s`\n' "${FILES[@]}" | head -n 50)
             [ "${#FILES[@]}" -le 50 ] || LIST=$(printf '%s\n- … y %s más' "$LIST" "$(( ${#FILES[@]} - 50 ))")
             if [ -n "$PR" ]; then
@@ -3169,6 +3181,7 @@ jobs:
             }
 
       - name: Materializar review en la apertura del PR (open-review-failsafe)
+        id: open_review_failsafe
         # Repesca finplan#1382 (AP-016, 2026-07-15): el evento `opened` que
         # auto-dispara al Reviewer al NACER el PR es ÚNICO y NO idempotente — si
         # GitHub no lo entrega (finplan#1382: PR abierto por claude[bot] a las
@@ -3402,7 +3415,102 @@ jobs:
             await github.rest.issues.createComment({ owner, repo, issue_number: pr.number,
               body: '**claude-code · open-review-failsafe**: el evento que auto-dispara al Reviewer al volverse revisable el PR (`ready_for_review` del cierre draft-first, AP-094; `opened` si nació no-draft) no produjo ningún run tras el settle de liveness (~90s). Transición Creator→Reviewer materializada por ESTADO (camino RESIDUAL): `needs-review` aplicada con el PAT en el mismo job (repesca finplan#1382, AP-016). Idempotente por dedupe: si el evento hubiera disparado, este step no habría tocado nada. Si el stub del Reviewer de este repo no declara `ready_for_review` en sus `types`, este disparo es esperado (MIGRATION.md, AP-094).\n\n'
                 + `diagnóstico: ventana=${ventana} · runs vistos=${second.vistos} · filtro name=${REVIEWER_WF}\n(1.ª lectura, antes del settle: ${first.vistos} runs)\n\n<!-- open-review-failsafe -->` });
+            // AP-177: la re-convocatoria tras el push residual cede ante esta.
+            core.setOutput('convoco', 'true');
             core.warning(`open-review-failsafe: PR #${pr.number} sin run del Reviewer para ${quien} — needs-review aplicada por PAT (evento opened/ready_for_review perdido o no cableado en el stub).`);
+
+      # ── Re-convocar al Reviewer tras el push residual (AP-177, central#541) ───
+      # En el central la App de la sesión no puede empujar `.github/workflows/**`:
+      # el commit queda en local y lo empuja el step `rescate` al acabar la sesión.
+      # Si la sesión ya había hecho `gh pr ready`, el Reviewer arrancó sobre un head
+      # al que le faltaba ese commit y su `lgtm` no vale para el head final (AP-139:
+      # «LGTM no vigente», PRs #538 y #540). AP-162 no lo cubre: el push llega
+      # después de que el Reviewer haya arrancado. El hook `pr-ready-sin-push`
+      # impide ese `ready`; este step es la red para cuando ocurre igual.
+      # Solo en contexto ISSUE: en contexto PR ya convocan sobre el head final
+      # Auto-label, el turn-close-failsafe y «Re-review por estado de rama».
+      # Actúa si el rescate empujó (`empujo`), el PR ya existía antes del rescate
+      # (`pr_previo`: uno abierto por el rescate convoca por `opened`), sin WIP, el
+      # PR no está en draft (el `ready` que materializa «Muerte sin PR» convoca
+      # después), open-review-failsafe no convocó ya en este job y no hay escalada
+      # fresca del Creator (AP-136 §3: los que convocan al Reviewer ceden; corre
+      # ANTES que creator-escalated). Módulo de escalada ausente o lectura caída ⇒
+      # NO convoca (fail-closed; el Watchdog recoge el PR). Dedupe por el marcador
+      # `residual-push-reconvoca: <sha>`. Fallo de la API ⇒ `core.warning`.
+      # Banco: `scripts/check-reconvoca-residual.mjs`.
+      - name: Re-convocar al Reviewer tras el push residual (AP-177)
+        id: reconvoca_residual
+        if: |
+          always()
+          && steps.preflight.outputs.dead != 'true'
+          && steps.rescate.outputs.empujo == 'true'
+          && steps.rescate.outputs.pr_previo == 'true'
+          && steps.rescate.outputs.wip != 'true'
+          && (
+            (github.event_name == 'issue_comment' && !github.event.issue.pull_request)
+            || github.event_name == 'issues'
+          )
+        continue-on-error: true
+        uses: actions/github-script@v7
+        env:
+          ARM_PAT: ${{ secrets.REVIEWER_GITHUB_TOKEN }}
+          EMPUJO: ${{ steps.rescate.outputs.empujo }}
+          PR_PREVIO: ${{ steps.rescate.outputs.pr_previo }}
+          WIP: ${{ steps.rescate.outputs.wip }}
+          PR_NUM: ${{ steps.rescate.outputs.pr }}
+          HEAD_SHA: ${{ steps.rescate.outputs.head }}
+          ORF_CONVOCO: ${{ steps.open_review_failsafe.outputs.convoco }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const { owner, repo } = context.repo;
+            const E = process.env;
+            const tag = 'residual-push-reconvoca';
+            // El `if:` ya filtra; se repite aquí para que el banco lo observe.
+            if (context.payload.issue?.pull_request || context.payload.pull_request) { core.notice(`${tag}: contexto PR — ya convocan Auto-label, turn-close-failsafe y Re-review por estado.`); return; }
+            if (E.EMPUJO !== 'true') { core.notice(`${tag}: el rescate no movió el head — nada.`); return; }
+            if (E.PR_PREVIO !== 'true') { core.notice(`${tag}: el PR no existía antes del rescate — su apertura convoca.`); return; }
+            if (E.WIP === 'true') { core.notice(`${tag}: WIP rescatado — el turno es del Creator.`); return; }
+            if (E.ORF_CONVOCO === 'true') { core.notice(`${tag}: open-review-failsafe ya convocó en este job — nada.`); return; }
+            const prN = Number(E.PR_NUM), sha = String(E.HEAD_SHA || '');
+            if (!prN || !/^[0-9a-f]{40}$/.test(sha)) { core.warning(`${tag}: outputs del rescate incompletos (pr=${E.PR_NUM}, head=${sha}) — no se convoca.`); return; }
+            const n = context.payload.issue?.number;
+            try {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prN });
+              if (pr.state !== 'open') { core.notice(`${tag}: PR #${prN} no está abierto — nada.`); return; }
+              if (pr.draft) { core.notice(`${tag}: PR #${prN} en draft — el \`ready\` que viene después convoca.`); return; }
+              // AP-136 §3: cede ante una escalada fresca (misma ventana que
+              // open-review-failsafe). Sin módulo o sin lectura ⇒ no convoca.
+              let ESC;
+              try { ESC = require(`${E.GITHUB_WORKSPACE}/scripts/escalada-creator.cjs`); }
+              catch (e) { core.warning(`${tag}: escalada-creator no injertado (${e.message}) — no se convoca (fail-closed; lo recoge el Watchdog).`); return; }
+              const desdeISO = context.payload.comment?.created_at || pr.created_at || null;
+              const leer = num => github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: num, per_page: 100 });
+              const comPr = await leer(prN);
+              const fresca = ESC.escaladaFresca([...comPr, ...(n ? await leer(n) : [])], desdeISO);
+              const labelsPr = (pr.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+              if (ESC.cedeAnteEscalada({ labelsPr, fresca })) {
+                core.notice(`${tag}: PR #${prN} escalado al Architect (${fresca ? 'escalada fresca del Creator' : labelsPr.filter(l => l === 'stalled' || l === 'estado:esperando-architect').join(', ')}) — no se convoca al Reviewer (AP-136).`);
+                return;
+              }
+              const marca = `<!-- ${tag}: ${sha} -->`;
+              if (comPr.some(c => (c.body || '').includes(marca))) { core.notice(`${tag}: PR #${prN} ya re-convocado sobre ${sha.slice(0, 7)} — nada.`); return; }
+              // Raw fetch con el PAT: un `labeled` del GITHUB_TOKEN no convoca al Reviewer.
+              const pat = async (method, path, body) => {
+                const res = await fetch(`https://api.github.com/repos/${owner}/${repo}${path}`, {
+                  method,
+                  headers: { Authorization: `Bearer ${E.ARM_PAT}`, Accept: 'application/vnd.github+json' },
+                  body: body ? JSON.stringify(body) : undefined });
+                if (!res.ok && !(method === 'DELETE' && res.status === 404)) throw new Error(`HTTP ${res.status} ${method} ${path}`);
+              };
+              await pat('DELETE', `/issues/${prN}/labels/needs-review`);
+              await pat('POST', `/issues/${prN}/labels`, { labels: ['needs-review'] });
+              await github.rest.issues.createComment({ owner, repo, issue_number: prN,
+                body: `claude-code · el head se movió tras el ready (push residual con token de workflows); se re-convoca al Reviewer sobre \`${sha.slice(0, 7)}\` (AP-177).\n\n${marca}` });
+              core.notice(`${tag}: PR #${prN} re-convocado sobre ${sha.slice(0, 7)}.`);
+            } catch (e) {
+              core.warning(`${tag}: ${e.message} — no se re-convoca (el step no falla por esto).`);
+            }
 
       # AP-153 (central#473): terminal del redactor de ley → labels, con el PAT
       # (un `labeled` del GITHUB_TOKEN no convoca al job `ley-revision` ni a
