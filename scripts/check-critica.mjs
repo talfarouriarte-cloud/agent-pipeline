@@ -59,12 +59,20 @@ function mundo({ issues = {}, comentarios = [], contenidos = {}, prs = [] } = {}
   const w = { issues: JSON.parse(JSON.stringify(issues)), comentarios: [...comentarios], creados: [], añadidas: [], quitadas: [], fallaGet: new Set(), contenidos, prs, fallaContenido: false, warnings: [] };
   const get = (n) => { if (w.fallaGet.has(n) || !w.issues[n]) throw new Error(`404 #${n}`); return w.issues[n]; };
   w.github = {
-    paginate: async (fn, p) => (await fn(p)).data,
+    // Las funciones marcadas `paginada` sirven páginas de `per_page`: paginate las recorre todas.
+    paginate: async (fn, p) => {
+      if (!fn.paginada) return (await fn(p)).data;
+      const todo = [];
+      for (let page = 1; ; page++) { const { data } = await fn({ ...p, page }); if (!data.length) return todo; todo.push(...data); }
+    },
     rest: {
       issues: {
         listComments: async () => ({ data: w.comentarios }),
         get: async (p) => { const i = get(p.issue_number); return { data: { number: p.issue_number, state: 'open', body: i.body || '', labels: i.labels.map((name) => ({ name })) } }; },
-        listCommentsForRepo: async () => ({ data: w.comentarios.map((c) => ({ ...c, issue_url: `https://api/x/issues/${c.n || w.n || 0}` })) }),
+        listCommentsForRepo: Object.assign(async (p) => {
+          const tam = p.per_page || 30, desde = ((p.page || 1) - 1) * tam;
+          return { data: w.comentarios.slice(desde, desde + tam).map((c) => ({ ...c, issue_url: `https://api/x/issues/${c.n || w.n || 0}` })) };
+        }, { paginada: true }),
         addLabels: async (p) => { const i = get(p.issue_number); for (const l of p.labels) if (!i.labels.includes(l)) i.labels.push(l); w.añadidas.push(...p.labels.map((l) => `${p.issue_number}:${l}`)); return { data: [] }; },
         removeLabel: async (p) => { const i = get(p.issue_number); if (!i.labels.includes(p.name)) throw new Error('404 label'); i.labels = i.labels.filter((l) => l !== p.name); w.quitadas.push(`${p.issue_number}:${p.name}`); return { data: [] }; },
         createComment: async (p) => { const c = com(p.body); w.comentarios.push(c); w.creados.push({ n: p.issue_number, body: p.body }); return { data: c }; },
@@ -466,6 +474,12 @@ const sinDueno = (pend, { origen = 'manual', ronda = 1, caso = 'lgtm', hallazgos
   w = mundo({ issues: { 88: { labels: ['critica:lgtm', 'stalled'], body: '' } }, comentarios: conN(88, [veredicto(1, 'lgtm', { extra: `\n${ESC(A)}\n` }), sinDueno([A], { origen: 'ninguno' }), acuse(A)]) });
   await correrReem(w, 88);
   check(arms(w).length === 0 && !w.issues[88].labels.includes('stalled'), '(i) re-emisión: sin arm retenido ⇒ solo quita stalled');
+  // acuse fuera de la primera página de la ventana ⇒ re-emite igual (paginado).
+  w = mundo({ issues: { 89: { labels: ['critica:lgtm', 'stalled'], body: '' } },
+    comentarios: [...conN(999, Array.from({ length: 100 }, (_, k) => com(`ruido ${k}`))), ...conN(89, [...base(), com('@claude\n<!-- watchdog-rearm -->'), gateCom('watchdog-rearm'), acuse(A)])] });
+  await correrReem(w, 89);
+  ar = arms(w);
+  check(!w.issues[89].labels.includes('stalled') && ar.length === 1, '(i) re-emisión: el acuse fuera de la primera página de la ventana se ve igual (paginado)');
   // costura: el step del Watchdog carga el módulo y usa las dos funciones.
   check(/scripts\/critica\.cjs/.test(reemSrc) && /C\.reemisionTrasAcuse\(/.test(reemSrc) && /C\.textoReemision\(/.test(reemSrc), 'costura: el step de re-emisión carga critica.cjs y usa reemisionTrasAcuse y textoReemision');
   check(/C\.pendientesSinAcuse\(/.test(postSrc) && /C\.textoSinDueno\(/.test(postSrc), 'costura: el post-step de critic.yml usa pendientesSinAcuse y textoSinDueno');
