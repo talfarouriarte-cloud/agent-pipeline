@@ -24,6 +24,8 @@
 //      central#502/#504): watchdog.md (las dos reglas del texto del re-arm) y las
 //      dos filas enmendadas de protocol.md (`watchdog-merge-mecanico-ci` y la
 //      label `ci-rerun`).
+//  (j) sin `gh pr ready` con commits sin empujar (AP-177, central#541):
+//      creator.md (paso (c)) y CLAUDE.loop.md (su descripción de (c)).
 // Además se ejercita a sí mismo: cada literal revertido en memoria tiene que
 // poner el banco ROJO (criterio falsable de la pieza 6).
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
@@ -38,6 +40,8 @@ const RUTAS = {
   reviewer: 'vendored/docs-agents/reviewer.md',
   resolver: 'vendored/docs-agents/resolver-protocol.md',
   protocol: 'vendored/docs-agents/protocol.md',
+  creator: 'vendored/docs-agents/creator.md',
+  loop: 'vendored/CLAUDE.loop.md',
 };
 
 // (f) AP-168: [clave, literal, descripción].
@@ -79,6 +83,13 @@ const REARM = [
   ['protocol', '(con `ci-rerun` ya puesta ⇒ `DELETE` + `POST` de `ci-rerun` para dar flanco)', 'protocol.md: fila `watchdog-merge-mecanico-ci`, flanco de `ci-rerun`'],
   ['protocol', '**Sin `PUT /merge` y sin `DELETE` de `lgtm` ni de `needs-review`** (enmendado por AP-174)', 'protocol.md: fila `watchdog-merge-mecanico-ci`, DELETE acotado'],
   ['protocol', 'Puesta ya cuando llega E1′ ⇒ se quita y se repone', 'protocol.md: fila de la label `ci-rerun`'],
+];
+
+// (j) AP-177: [clave, literal, descripción].
+const READY_SIN_PUSH = [
+  ['creator', 'Si te queda algún commit sin empujar (un push rechazado, típicamente de `.github/workflows/**`), **no** ejecutes `gh pr ready`: el `ready: sí` del bloque basta, y el post-step empuja y marca ready en ese orden', 'creator.md: paso (c) sin ready con commits sin empujar'],
+  ['loop', 'Si te queda algún commit sin empujar (un push rechazado, típicamente de `.github/workflows/**`), **no** ejecutes `gh pr ready`: el `ready: sí` del bloque basta, y el post-step empuja y marca ready en ese orden', 'CLAUDE.loop.md: (c) sin ready con commits sin empujar'],
+  ['protocol', '| `<!-- residual-push-reconvoca: <sha> -->`', 'protocol.md: fila `residual-push-reconvoca`'],
 ];
 
 const ENCABEZADOS = [
@@ -132,6 +143,9 @@ function comprobar(t) {
   for (const [k, lit, desc] of REARM) {
     if (!t[k].includes(lit)) fallos.push(`(i) ${desc} — falta «${lit}»`);
   }
+  for (const [k, lit, desc] of READY_SIN_PUSH) {
+    if (!t[k].includes(lit)) fallos.push(`(j) ${desc} — falta «${lit}»`);
+  }
   if (t.protocol.includes('con `ci-rerun` ya puesta ⇒ terminal, sin escrituras')) fallos.push('(i) protocol.md conserva el terminal de `ci-rerun` en E1′');
   if (t.auditor.includes('sigue el camino de §4 (`needs-human`')) fallos.push('(f) epic-auditor.md conserva el camino de AP-131 a §4 (`needs-human`)');
   return fallos;
@@ -165,6 +179,7 @@ const MUTACIONES = [
   ...ESCALADOS.map(([k, lit, desc]) => [`g: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
   ...VERIFICACION.map(([k, lit, desc]) => [`h: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
   ...REARM.map(([k, lit, desc]) => [`i: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
+  ...READY_SIN_PUSH.map(([k, lit, desc]) => [`j: ${desc}`, t => ({ ...t, [k]: t[k].split(lit).join('x') })]),
   ['i: vuelve el terminal de `ci-rerun`', t => ({ ...t, protocol: t.protocol + '\ncon `ci-rerun` ya puesta ⇒ terminal, sin escrituras\n' })],
   ['f: AP-131 vuelve a §4', t => ({ ...t, auditor: t.auditor + '\nsigue el camino de §4 (`needs-human`, sin correctivo tuyo)\n' })],
 ];
@@ -175,4 +190,4 @@ for (const [nombre, mutar] of MUTACIONES) {
   }
 }
 
-console.log(`check-mandatos verde: ${5 + RECTIFICACION.length + ESCALADOS.length + VERIFICACION.length + REARM.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);
+console.log(`check-mandatos verde: ${5 + RECTIFICACION.length + ESCALADOS.length + VERIFICACION.length + REARM.length + READY_SIN_PUSH.length} literales presentes y ${MUTACIONES.length} mutaciones rojas.`);
