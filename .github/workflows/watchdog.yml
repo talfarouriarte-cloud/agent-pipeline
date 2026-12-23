@@ -514,7 +514,7 @@ jobs:
 
             // ── Régimen autónomo: evento labeled=stalled ⇒ anomalía directa
             // para architect-resolve (diagnostica, decide, des-stallea, re-arma).
-            // Doble rebote SENSIBLE A PROGRESO (AP-166, central#516): con 2+
+            // Doble rebote SENSIBLE A PROGRESO (AP-167, central#516): con 2+
             // <!-- autonomous-decision --> se cuentan los PRs del ítem mergeados
             // desde la última escalada (`doble-rebote.cjs`): ≥ 1 ⇒ convergencia
             // (anomalía); 0, o lectura de PRs fallida ⇒ label human-needed y NO
@@ -524,7 +524,7 @@ jobs:
             for (const p of [`${process.env.GITHUB_WORKSPACE}/.cola-central/vendored/scripts/doble-rebote.cjs`, `${process.env.GITHUB_WORKSPACE}/scripts/doble-rebote.cjs`]) {
               try { DR = require(p); break; } catch (e) { /* siguiente ubicación */ }
             }
-            if (!DR) core.warning('doble-rebote: módulo `doble-rebote.cjs` no disponible — cortacircuito por conteo de vida en este tick (fail-closed, AP-166).');
+            if (!DR) core.warning('doble-rebote: módulo `doble-rebote.cjs` no disponible — cortacircuito por conteo de vida en este tick (fail-closed, AP-167).');
             const dobleRebote = async (numero, { esPr = false, ramaItem = null } = {}) => {
               if (DR) return DR.decidirDobleRebote({ github, O, numero, esPr, ramaItem, warn: m => core.warning(m) });
               const cs = await github.paginate(github.rest.issues.listComments, { ...O, issue_number: numero, per_page: 100 });
@@ -545,7 +545,7 @@ jobs:
                   await github.rest.issues.createComment({ ...O, issue_number: num, body: CORTA_BODY });
                   core.notice(`#${num}: doble rebote ⇒ human-needed.`);
                 } else {
-                  if (d.merges.length) core.notice(`#${num}: ${d.autos} decisiones autónomas, pero ${d.merges.map(n => '#' + n).join(', ')} mergeado(s) desde la última escalada ⇒ convergencia, sin human-needed (AP-166).`);
+                  if (d.merges.length) core.notice(`#${num}: ${d.autos} decisiones autónomas, pero ${d.merges.map(n => '#' + n).join(', ')} mergeado(s) desde la última escalada ⇒ convergencia, sin human-needed (AP-167).`);
                   anomalies.push({ type: 'stalled-autonomous-resolve', number: num });
                 }
               } catch (e) { core.warning('stalled-resolve: ' + e.message); }
@@ -585,7 +585,7 @@ jobs:
                 if (it.pull_request) continue;             // PRs: los cubre el bloque de PRs abajo
                 if (skip(it.labels)) continue;
                 if (anomalies.some(a => a.number === it.number)) continue;
-                // AP-166: mismo criterio que el camino por evento. La guarda del
+                // AP-167: mismo criterio que el camino por evento. La guarda del
                 // cortacircuito ya publicado mira solo los POSTERIORES al último
                 // autonomous-decision: uno viejo ya resuelto no silencia el siguiente.
                 const d = await dobleRebote(it.number);
@@ -596,7 +596,7 @@ jobs:
                     core.notice(`#${it.number}: doble rebote (scan) ⇒ human-needed.`);
                   }
                 } else {
-                  if (d.merges.length) core.notice(`#${it.number}: ${d.autos} decisiones autónomas, pero ${d.merges.map(n => '#' + n).join(', ')} mergeado(s) desde la última escalada ⇒ convergencia, sin human-needed (AP-166).`);
+                  if (d.merges.length) core.notice(`#${it.number}: ${d.autos} decisiones autónomas, pero ${d.merges.map(n => '#' + n).join(', ')} mergeado(s) desde la última escalada ⇒ convergencia, sin human-needed (AP-167).`);
                   anomalies.push({ type: 'stalled-autonomous-resolve', number: it.number });
                   core.notice(`#${it.number}: stalled re-derivado del estado (AP-038).`);
                 }

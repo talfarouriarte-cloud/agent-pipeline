@@ -311,7 +311,7 @@ falta.
 
 **Cortacircuito final único — sensible a progreso (2026-07-08, revisado
 tras el primer disparo en real, #1120; mecanizado en el detector por
-AP-166, central#516):** el cortacircuito caza THRASHING (mismo problema,
+AP-167, central#516):** el cortacircuito caza THRASHING (mismo problema,
 cero avance), no progreso incremental. Si el MISMO ítem vuelve a
 `stalled` tras una recuperación autónoma, se verifica mecánicamente si
 desde la última escalada mergeó trabajo de la cadena:

@@ -1,6 +1,6 @@
 'use strict';
 // doble-rebote — cortacircuito de doble rebote del Watchdog SENSIBLE A PROGRESO
-// (AP-166, central#516, ruling mensual 2026-12-23, posición 45).
+// (AP-167, central#516, ruling mensual 2026-12-23, posición 45).
 //
 // Los dos caminos de `stalled` del scan (`watchdog.yml`: evento `labeled=stalled`
 // y re-derivación por estado AP-038) contaban los `autonomous-decision` de TODA la
@@ -105,12 +105,12 @@ async function decidirDobleRebote({ github, O, numero, esPr = false, ramaItem = 
     }
     lectura = await prsCerradosTras({ github, O, t0 });
   } catch (e) {
-    warn(`#${numero}: lectura de PRs para el doble rebote falló (${e.message}) ⇒ cortacircuito (fail-closed, AP-166).`);
+    warn(`#${numero}: lectura de PRs para el doble rebote falló (${e.message}) ⇒ cortacircuito (fail-closed, AP-167).`);
     return { accion: 'cortacircuito', autos, merges: [], cortacircuitoVigente, motivo: 'lectura de PRs fallida (fail-closed)' };
   }
   const merges = mergesTras(lectura.prs, t0, perteneceA({ numero, ramaItem: rama, esPr })).map(p => p.number);
   if (merges.length) return { accion: 'anomalia', autos, merges, cortacircuitoVigente, motivo: 'convergencia' };
-  if (lectura.truncado) warn(`#${numero}: lectura de PRs truncada (${MAX_PAGINAS} páginas) sin merge posterior ⇒ cortacircuito (fail-closed, AP-166).`);
+  if (lectura.truncado) warn(`#${numero}: lectura de PRs truncada (${MAX_PAGINAS} páginas) sin merge posterior ⇒ cortacircuito (fail-closed, AP-167).`);
   return { accion: 'cortacircuito', autos, merges: [], cortacircuitoVigente, motivo: lectura.truncado ? 'lectura de PRs truncada (fail-closed)' : 'sin merges desde la última escalada' };
 }
 

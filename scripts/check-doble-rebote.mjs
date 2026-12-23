@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// check-doble-rebote — banco de AP-166 (central#516): el cortacircuito de doble
+// check-doble-rebote — banco de AP-167 (central#516): el cortacircuito de doble
 // rebote de los dos caminos de `stalled` del step `scan` de watchdog.yml (evento
 // `labeled=stalled` y re-derivación por estado AP-038) mira el PROGRESO: con 2+
 // `autonomous-decision`, un PR del ítem mergeado desde la última escalada es
@@ -211,4 +211,4 @@ for (const [nombre, fn] of BANCO) {
   try { if (!(await fn())) rojos.push(nombre); } catch (e) { rojos.push(`${nombre}: excepción ${e.message}`); }
 }
 if (rojos.length) { console.error('CHECK-DOBLE-REBOTE ROJO:'); rojos.forEach(e => console.error('  - ' + e)); process.exit(1); }
-console.log(`check-doble-rebote verde: ${BANCO.length} casos del cortacircuito sensible a progreso en los dos caminos de stalled (AP-166).`);
+console.log(`check-doble-rebote verde: ${BANCO.length} casos del cortacircuito sensible a progreso en los dos caminos de stalled (AP-167).`);
