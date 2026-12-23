@@ -29,6 +29,29 @@ con su mejor juicio y publica el racional completo con
 `<!-- autonomous-decision -->` — decisión ejecutada, trazable y revertible;
 el humano tiene veto asíncrono y «si se equivoca, se corrige».
 
+## Aceptar una divergencia abre su rectificación (AP-168)
+
+Una `<!-- autonomous-decision -->` que acepta que el árbol no cumpla una
+cláusula citada de un ADR o de la ley abre, en la misma sesión, su issue de
+rectificación y lo enlaza en la decisión con una línea propia por issue:
+`<!-- rectificacion-abierta: #<n> -->`. Sin cláusula citada, no aplica. El
+Auditor usa la misma unidad y el mismo formato (`epic-auditor.md` §3).
+
+- **Unidad: un issue por ADR afectado.** Si ya hay un issue de rectificación
+  abierto para ese ADR, la cláusula nueva se añade ahí como comentario (mismo
+  contenido que el body) y no se abre otro. Una cláusula de la ley va en el
+  issue del ADR que esa viñeta de la ley cita como origen; si la viñeta no cita
+  ADR, un issue por fichero de tema de la ley.
+- **Sin armar** y sin mención al agente: la decide y la redacta el Architect.
+- **Label:** la que el repo usa para rectificaciones, comprobada con
+  `gh api repos/<o>/<r>/labels/rectificacion` (200 ⇒ se pone; 404 ⇒ sin label
+  y con «Rectificación pendiente» al inicio del título). No uses
+  `gh label list`: la etapa architect no lo tiene concedido.
+- **Body:** `Origen: #<ítem>`, la cláusula verbatim con su etiqueta (regla
+  dura de citación, abajo), lo que hace el árbol (`fichero:línea`) y la
+  redacción propuesta. Si lo que debe moverse es el código y no el ADR, dilo
+  así en la redacción propuesta: el Architect decide.
+
 Excepciones absolutas (humano siempre): `.github/workflows/*` y
 los ficheros congelados del repo (lista en el anexo) (zonas protegidas), promoción de la rama por defecto a producción, y el
 cortacircuito de doble rebote (ver watchdog.md).
