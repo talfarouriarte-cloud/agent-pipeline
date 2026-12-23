@@ -144,3 +144,31 @@ try {
 const bad = bank.filter(([, got, want]) => got !== want);
 if (bad.length) { console.error('CHECK-HOOKS ROJO (banco test-discipline):'); bad.forEach(([n, g, w]) => console.error(`  - ${n}: exit ${g}, esperado ${w}`)); process.exit(1); }
 console.log(`check-hooks verde: banco test-discipline ${bank.length}/${bank.length}.`);
+
+// ── 5. Banco de pr-ready-sin-push (AP-177, central#541): `gh pr ready` con
+// commits sin empujar se bloquea; repo temporal con remoto, como el de arriba.
+const HOOK_READY = resolve(`${HOOKS}/pr-ready-sin-push.sh`);
+const runReady = (cmd, cwd) => spawnSync('bash', [HOOK_READY], { cwd, input: JSON.stringify({ tool_input: { command: cmd } }), env: { ...process.env, CLAUDE_PROJECT_DIR: cwd }, encoding: 'utf8' });
+const tmpR = mkdtempSync(join(tmpdir(), 'rsp-'));
+const bankR = [];
+try {
+  const reg = Object.values(settings.hooks?.PreToolUse || []).filter(m => m.matcher === 'Bash').flatMap(m => m.hooks || []).some(h => /\.claude\/hooks\/pr-ready-sin-push\.sh/.test(h.command || ''));
+  bankR.push(['(f) registrado en settings.json como PreToolUse de Bash', reg ? 0 : 'no-registrado', 0]);
+  sh('git init -q --bare -b main remote.git && git init -q -b main wt && cd wt && git remote add origin ../remote.git && echo a > a.ts && git add . && git commit -qm init && git checkout -qb claude/issue-12-x && git push -q -u origin claude/issue-12-x', tmpR);
+  const wt = join(tmpR, 'wt');
+  bankR.push(['(b) `gh pr ready 12` con 0 commits por delante ⇒ permite', runReady('gh pr ready 12', wt).status, 0]);
+  sh('echo b > a.ts && git commit -qam workflows', wt);
+  const a = runReady('gh pr ready 12', wt);
+  bankR.push(['(a) `gh pr ready 12` con 1 commit por delante ⇒ BLOQUEA y nombra el recuento', a.status === 2 && /Tienes 1 commit\(s\) sin empujar/.test(a.stderr) ? 2 : `${a.status}/${a.stderr.trim()}`, 2]);
+  bankR.push(['(c) `gh pr ready --undo` con 1 por delante ⇒ permite', runReady('gh pr ready --undo', wt).status, 0]);
+  bankR.push(['(d) otro comando (`gh pr view`) ⇒ permite', runReady('gh pr view 12', wt).status, 0]);
+  bankR.push(['(d′) `grep \'gh pr ready\'` (cita, no invocación) ⇒ permite', runReady("grep 'gh pr ready' docs.md", wt).status, 0]);
+  bankR.push(['(a′) `cd x && gh pr ready` en segmento ⇒ BLOQUEA', runReady('cd . && gh pr ready', wt).status, 2]);
+  sh('git init -q -b main sinremoto && cd sinremoto && echo a > a.ts && git add . && git commit -qm init', tmpR);
+  bankR.push(['(e) repositorio sin remoto ⇒ permite (fail-open)', runReady('gh pr ready 12', join(tmpR, 'sinremoto')).status, 0]);
+  sh('git checkout -qb claude/issue-13-virgen', wt);
+  bankR.push(['(e′) rama sin remota (fetch falla) ⇒ permite (fail-open)', runReady('gh pr ready', wt).status, 0]);
+} finally { rmSync(tmpR, { recursive: true, force: true }); }
+const badR = bankR.filter(([, got, want]) => got !== want);
+if (badR.length) { console.error('CHECK-HOOKS ROJO (banco pr-ready-sin-push):'); badR.forEach(([n, g, w]) => console.error(`  - ${n}: ${g}, esperado ${w}`)); process.exit(1); }
+console.log(`check-hooks verde: banco pr-ready-sin-push ${bankR.length}/${bankR.length}.`);
