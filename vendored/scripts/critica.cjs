@@ -15,7 +15,7 @@
 // QUIÉN LO USA.
 //  - `critic.yml`, post-step «Verificación de presencia del resultado»
 //    (`require` del `scripts/critica.cjs` grafteado): `leerVeredicto`,
-//    `planLabels`, `armRetenido`, `cadenaDesdeBody`, `textoReemision`.
+//    `planLabels`, `planTalla` (AP-173), `armRetenido`, `cadenaDesdeBody`, `textoReemision`.
 //  - `claude-code.yml`, gate `check_critica`: corre ANTES de cualquier checkout
 //    y no puede hacer `require` (mismo caso que las copias de `enmiendas.cjs` en
 //    `check_flight`). Lleva una COPIA LITERAL de la sección delimitada por
@@ -198,6 +198,30 @@ function planLabels(veredicto, ronda, labels) {
     // crítica con su épica.
     cubiertos: caso === 'bloqueante' ? null : { poner: [cierre], quitar: quitarTodo },
   };
+}
+
+// Talla pre ⇒ label `talla:xl` (AP-173, central#525). La línea de talla pre
+// del comentario de crítica (`#<N> · <talla> <!-- talla-pre: <S|M|L|XL> --> · …`,
+// AP-128/AP-099) se lee por issue: el criticado y, en épica, cada eslabón de
+// `critica-cubre`. XL ⇒ poner `talla:xl`; otra talla ⇒ quitarla (una ronda
+// posterior que baja la talla). Un issue sin línea, o una ronda sin talla
+// (BLOQUEANTE r1/r2, sesión muerta), no se toca. Una línea de un issue que la
+// crítica no cubre tampoco. La lee el step «Presupuesto de turnos» del Creator.
+const TALLA_XL = 'talla:xl';
+const TALLA_LINEA_RE = /^[ \t]*(?:[-*|][ \t]*)?#(\d+)\b[^\n]*?<!--\s*talla-pre:\s*(S|M|L|XL)\s*-->/gm;
+function tallasPre(body) {
+  const out = new Map();
+  for (const m of critDespojar(body).matchAll(TALLA_LINEA_RE)) out.set(Number(m[1]), m[2]);
+  return out;
+}
+function planTalla(veredicto, num) {
+  const r = { poner: [], quitar: [] };
+  if (!veredicto || !veredicto.comentario) return r;
+  const cubiertos = new Set([Number(num), ...(veredicto.cubre || [])]);
+  for (const [n, talla] of tallasPre(veredicto.comentario.body)) {
+    if (cubiertos.has(n)) (talla === 'XL' ? r.poner : r.quitar).push(n);
+  }
+  return r;
 }
 
 // Último arm retenido por el gate sin arm posterior (AP-128 pieza 2(b)).
@@ -387,7 +411,7 @@ module.exports = {
   VEREDICTO_RE, CUBRE_RE, RETENIDO_RE, REEMITIDO_RE,
   critDespojar, esArm, origenArm, esCorrectivoAuditor, exencionGate,
   pendientesSinAcuse, pendientesSinDueno, textoSinDueno, reemisionTrasAcuse, SIN_DUENO_ARM_RE,
-  leerVeredicto, planLabels, armRetenido, hallazgosAbiertos, neutralizarHallazgo, textoReemision,
+  leerVeredicto, planLabels, TALLA_XL, tallasPre, planTalla, armRetenido, hallazgosAbiertos, neutralizarHallazgo, textoReemision,
   cadenaDesdeBody, cedeAlCritic, cuentaComoRearm,
   LINT_RE, ultimaCriticaEsLintRojo, textoLint,
 };
