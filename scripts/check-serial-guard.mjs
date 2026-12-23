@@ -222,7 +222,7 @@ const BANCO = [
       const [w1, w2] = [await guard(world, 100, A), await guard(world, 101, A)];
       return serialCount([w1, w2]) === 1 && w1.outputs.blocked === 'false' && w1.added.includes('10:serial-activo')
         && w2.outputs.blocked === 'true' && w2.added.length === 0 && w2.removed.length === 0
-        && has(w2, /<!-- arm-duplicado -->/) && has(w2, /Run vivo: \[100\]/);
+        && has(w2, /<!-- arm-duplicado: #\d+ -->/) && has(w2, /Run vivo: \[100\]/);
     }],
   ['regresión: serie ocupada por otro serial-activo ⇒ en-cola (no stalled)',
     async () => {
@@ -300,7 +300,7 @@ const BANCO = [
       const world = { runs: [armRun(100, A.title, -23), armRun(101, A.title, 0)], issues: [N] };
       const w = await guard(world, 101, N);
       return w.outputs.blocked === 'true' && w.added.length === 0 && w.removed.length === 0
-        && w.comments.length === 1 && has(w, /<!-- arm-duplicado -->/) && has(w, /Run vivo: \[100\]/) && !has(w, /<!-- serial-guard -->/);
+        && w.comments.length === 1 && has(w, /^<!-- arm-duplicado: #10 -->$/m) && has(w, /Run vivo: \[100\]/) && !has(w, /<!-- serial-guard -->/);
     }],
   ['AP-169 (a-bis) el run vivo es un turno del Creator en el PR de N (rama `claude/issue-N-*`) ⇒ también es duplicado',
     async () => {
@@ -308,7 +308,7 @@ const BANCO = [
       const world = { runs: [armRun(100, 'Mi PR de A', -60, { event: 'pull_request_review', head_branch: 'claude/issue-10-20261205-1831' }), armRun(101, A.title, 0)],
         issues: [N], prs: [{ number: 20, title: 'Mi PR de A', head: { ref: 'claude/issue-10-20261205-1831' } }] };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'true' && has(w, /<!-- arm-duplicado -->/) && w.added.length === 0;
+      return w.outputs.blocked === 'true' && has(w, /<!-- arm-duplicado: #\d+ -->/) && w.added.length === 0;
     }],
   ['AP-169 (c) arm de N encolado por `serial-guard` (ese run ya terminó) y re-arm con `serial-ok` a los 20 s ⇒ pasa y N pierde `en-cola`',
     async () => {
@@ -316,7 +316,7 @@ const BANCO = [
       const world = { runs: [armRun(101, A.title, 0)], issues: [N],
         comments: { 10: [{ body: 'ya hay un Creator en vuelo\n\n<!-- serial-guard -->', author_association: 'OWNER' }] } };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && w.removed.includes('10:en-cola') && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && w.removed.includes('10:en-cola') && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['AP-169 (n) run 100 de N `in_progress` con `Run Claude Code` `skipped` (lo encoló `check_serial`) y re-arm 101 con `serial-ok` ⇒ pasa y N pierde `en-cola`',
     async () => {
@@ -327,7 +327,7 @@ const BANCO = [
           { name: 'Run Claude Code', status: 'completed', conclusion: 'skipped' },
           { name: 'Barrido de cola al cierre del job (segunda lectura, AP-062)', status: 'in_progress', conclusion: null }] }] } };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && w.removed.includes('10:en-cola') && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && w.removed.includes('10:en-cola') && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['AP-169 run 100 de N con el job del Creator entero `skipped` ⇒ no es contendiente',
     async () => {
@@ -335,7 +335,7 @@ const BANCO = [
       const world = { runs: [armRun(100, A.title, -20), armRun(101, A.title, 0)], issues: [N],
         jobs: { 100: [{ name: 'claude', status: 'completed', conclusion: 'skipped', steps: [] }] } };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['AP-169 run 100 de N con su sesión ya terminada (post-steps en curso) y re-arm `audit-rearm-auto`/`rearm-enmienda` del propio run ⇒ el re-arm pasa',
     async () => {
@@ -345,7 +345,7 @@ const BANCO = [
           { name: 'Run Claude Code', status: 'completed', conclusion: 'success' },
           { name: 'Materializar auditoria-completa (post-step determinista)', status: 'in_progress', conclusion: null }] }] } };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['AP-169 disparador de confianza con `rearm-enmienda-run: 100` ⇒ el run 100 no cuenta (exención de `check_flight`)',
     async () => {
@@ -353,21 +353,21 @@ const BANCO = [
       const world = { runs: [armRun(100, A.title, -60), armRun(101, A.title, 0)], issues: [N],
         trigger: { body: '@claude entrega\n\n<!-- rearm-enmienda-run: 100 -->', author_association: 'OWNER' } };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['AP-169 (d) N con `serial-activo` y SIN run vivo, arm con `serial-ok` ⇒ pasa (no es `arm-duplicado`)',
     async () => {
       const N = iss(10, A.title, ['serial-ok', 'serial-activo']);
       const world = { runs: [armRun(101, A.title, 0)], issues: [N], flagged: [N] };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['AP-169 (d-bis) N con `serial-activo` huérfano y sin run vivo, arm SIN `serial-ok` ⇒ liveness del holder de AP-049 (no `arm-duplicado`)',
     async () => {
       const N = iss(10, A.title, ['serial-activo']);
       const world = { runs: [armRun(101, A.title, 0)], issues: [N], flagged: [N] };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && w.removed.includes('10:serial-activo') && has(w, /<!-- serial-holder-muerto -->/) && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && w.removed.includes('10:serial-activo') && has(w, /<!-- serial-holder-muerto -->/) && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['AP-169 (m) `serial-ok` sobre N con OTRO issue en vuelo ⇒ pasa, como hoy',
     async () => {
@@ -375,21 +375,21 @@ const BANCO = [
       const world = { runs: [armRun(100, A.title, -60), armRun(101, B.title, 0)], issues: [A, N], flagged: [A],
         prs: [{ number: 900, title: 'PR de A', head: { ref: 'claude/issue-10-x' } }] };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['AP-169 fail-open: jobs del run de N ilegibles ⇒ no es duplicado (guard de siempre) y aviso',
     async () => {
       const N = iss(10, A.title, ['serial-ok']);
       const world = { runs: [armRun(100, A.title, -20), armRun(101, A.title, 0)], issues: [N], jobsDown: [100] };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/) && w.warnings.some(m => /arm duplicado: jobs del run 100 ilegibles/.test(m));
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado: #\d+ -->/) && w.warnings.some(m => /arm duplicado: jobs del run 100 ilegibles/.test(m));
     }],
   ['AP-169 un run `queued` de N sin jobs pasada la gracia (cascarón) ⇒ no es contendiente',
     async () => {
       const N = iss(10, A.title, ['serial-ok']);
       const world = { runs: [armRun(100, A.title, -600, { status: 'queued' }), armRun(101, A.title, 0)], issues: [N], jobs: { 100: [] } };
       const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado -->/);
+      return w.outputs.blocked === 'false' && !has(w, /<!-- arm-duplicado: #\d+ -->/);
     }],
   ['traza: cada run menor evaluado deja notice con su motivo (exento, fuera-de-ventana)',
     async () => {

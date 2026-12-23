@@ -299,13 +299,13 @@ const vuelos = (W, n) => W.st.get(n).comments.filter(c => /^<!-- panel-en-vuelo:
     { name: 'Run Claude Code', status: 'completed', conclusion: 'skipped' }] }];
   const r = await armar(W, E, '@claude re-arm tras consumir el panel.\n\n<!-- panel-ok -->', 101);
   caso('AP-169 (e)/(o) re-arm con `panel-ok` con el run 100 retenido aún `in_progress` (`Run Claude Code` `skipped`) ⇒ pasa, no es `arm-duplicado`',
-    r.panel.blocked === 'false' && r.armado && !tiene(W, E, '<!-- arm-duplicado -->'));
+    r.panel.blocked === 'false' && r.armado && !tiene(W, E, '<!-- arm-duplicado: #20 -->'));
   // Contraste: el mismo run 100 con la sesión EN CURSO ⇒ sí es duplicado.
   W.jobs[100] = [{ name: 'claude', status: 'in_progress', conclusion: null, steps: [{ name: 'Run Claude Code', status: 'in_progress', conclusion: null }] }];
   W.st.get(E).labels = W.st.get(E).labels.filter(l => l !== 'serial-activo');
   const r2 = await armar(W, E, '@claude otra vez.\n\n<!-- panel-ok -->', 101);
   caso('AP-169 (e) contraste: run 100 con sesión en curso ⇒ el 101 es `arm-duplicado` sin labels nuevas',
-    r2.serial && r2.serial.blocked === 'true' && tiene(W, E, '<!-- arm-duplicado -->') && !lbl(W, E).includes('serial-activo') && !lbl(W, E).includes('en-cola'));
+    r2.serial && r2.serial.blocked === 'true' && tiene(W, E, '<!-- arm-duplicado: #20 -->') && !lbl(W, E).includes('serial-activo') && !lbl(W, E).includes('en-cola'));
 }
 // Costura: la regex en línea de `check_panel` es copia de la del módulo.
 {

@@ -363,13 +363,26 @@ const PANEL_EN_VUELO_RE = /^[ \t]*<!--\s*panel-en-vuelo:\s*#?(\d+)\s*-->[ \t]*$/
 const marcaPanelEnVuelo = (p) => `<!-- panel-en-vuelo: #${Number(p)} -->`;
 const AUDIT_VERDICT_RE = /<!--\s*audit-verdict:\s*(clean|findings)\s*-->/;
 
-// Los `#P` del último comentario de confianza con el marcador (sin duplicados).
+// Los `#P` del último comentario de confianza con el marcador (sin duplicados),
+// menos los que un comentario de confianza POSTERIOR fuerza: `panel-ok` los
+// anula todos y `panel-consumido: #P` anula ese P (los forzados del guard de
+// panel, AP-018 §3/AP-019, que el aviso `panel-en-vuelo` ofrece); un
+// `arm-de-cola` posterior cierra el episodio (el ítem ya salió de la cola: un
+// re-encolado por la serie no vuelve a esperar a ese panel, AP-104). Fuera de
+// código: citar un marcador entre backticks no fuerza nada.
+const PANEL_OK_RE = /<!--\s*panel-ok\s*-->/;
+const PANEL_CONSUMIDO_RE = /<!--\s*panel-consumido:\s*#?(\d+)\s*-->/g;
 function panelesDeclarados(comentarios) {
   let ultimo = [];
   for (const c of comentarios || []) {
     if (!c || !TRUSTED.has(c.author_association)) continue;
-    const ns = [...despojarCodigo(c.body).matchAll(PANEL_EN_VUELO_RE)].map((mt) => Number(mt[1])).filter((n) => n > 0);
-    if (ns.length) ultimo = [...new Set(ns)];
+    const txt = despojarCodigo(c.body);
+    const ns = [...txt.matchAll(PANEL_EN_VUELO_RE)].map((mt) => Number(mt[1])).filter((n) => n > 0);
+    if (ns.length) { ultimo = [...new Set(ns)]; continue; }
+    if (!ultimo.length) continue;
+    if (PANEL_OK_RE.test(txt) || ARM_DE_COLA_RE.test(txt)) { ultimo = []; continue; }
+    const consumidos = new Set([...txt.matchAll(PANEL_CONSUMIDO_RE)].map((mt) => Number(mt[1])));
+    if (consumidos.size) ultimo = ultimo.filter((n) => !consumidos.has(n));
   }
   return ultimo;
 }

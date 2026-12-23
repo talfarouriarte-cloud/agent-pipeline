@@ -722,6 +722,14 @@ async function liberar(R) {
   // Marcador de autor no confiable o citado en código ⇒ no retiene.
   const Rn = mundo(); Rn.st.get(71).comments[0].author_association = 'NONE';
   caso('AP-169 (j-bis) `panel-en-vuelo` de autor no confiable ⇒ no retiene', (await popVigente(Rn)) === 71);
+  // Forzados posteriores al marcador: `panel-ok` anula el salto; `panel-consumido: #P` lo anula para P;
+  // un `arm-de-cola` cierra el episodio; citados entre backticks no fuerzan nada.
+  const forzado = async (body) => { const R = mundo(); R.st.get(71).comments.push({ id: 9, body, author_association: 'OWNER', created_at: hace(5) }); return popVigente(R); };
+  caso('AP-169 `panel-ok` de confianza posterior al `panel-en-vuelo` ⇒ ya no retiene: arma A', (await forzado('@claude forzado\n\n<!-- panel-ok -->')) === 71);
+  caso('AP-169 `panel-consumido: #70` posterior ⇒ ya no retiene por #70: arma A', (await forzado('<!-- panel-consumido: #70 -->')) === 71);
+  caso('AP-169 `panel-consumido` de OTRO panel ⇒ sigue reteniendo: arma B', (await forzado('<!-- panel-consumido: #99 -->')) === 72);
+  caso('AP-169 `arm-de-cola` posterior (episodio cerrado) ⇒ ya no retiene: arma A', (await forzado('@claude arranca — turno de cola.\n\n<!-- arm-de-cola -->')) === 71);
+  caso('AP-169 `panel-ok` citado entre backticks ⇒ no fuerza: arma B', (await forzado('opción (c): `<!-- panel-ok -->`')) === 72);
   // Cesión: una urgente con panel en vuelo NO suspende el eslabón (nada de suspensión espuria).
   const Ru = repoFalso([
     { number: 70, created_at: hace(20), labels: ['auditoria'] },
