@@ -59,11 +59,11 @@
 # REGENERADO por AP-122 (central#343/#285): el bloque AP-038 se movió delante
 # del Gate 0; el contenido del parche es el mismo, re-anclado al árbol nuevo.
 #
-# REGENERADO por AP-166 (central#516): el bloque AP-038 llama ahora a
+# REGENERADO por AP-167 (central#516): el bloque AP-038 llama ahora a
 # `doble-rebote.cjs` y el contexto del hunk cambió; el contenido del parche es
 # el mismo, re-anclado al árbol nuevo.
 #
-# verificado-contra: 0b72065aa39e35e73f135888b2c99d1fb5916781
+# verificado-contra: cbfb8903e3b3286b41b502261eb6b78749e17f8c
 diff --git a/.github/workflows/self-watchdog.yml b/.github/workflows/self-watchdog.yml
 index f544fe5..d82933e 100644
 --- a/.github/workflows/self-watchdog.yml
@@ -89,7 +89,7 @@ index f544fe5..d82933e 100644
        # AP-058: merge humano en el central (AP-012, espejo de
        # `automerge: false` en self-epic-merge) — LGTM+gates verdes+abierto
 diff --git a/.github/workflows/watchdog.yml b/.github/workflows/watchdog.yml
-index 3cdacca..882a0a4 100644
+index 2bc3245..63fad15 100644
 --- a/.github/workflows/watchdog.yml
 +++ b/.github/workflows/watchdog.yml
 @@ -126,7 +126,12 @@ on:
@@ -146,7 +146,7 @@ index 3cdacca..882a0a4 100644
 -                if (skip(it.labels)) continue;
 +                if (hardStallSkip(it.labels)) continue;    // AP-086: solo kill-switch duro, NO skip_labels (ver arriba)
                  if (anomalies.some(a => a.number === it.number)) continue;
-                 // AP-166: mismo criterio que el camino por evento. La guarda del
+                 // AP-167: mismo criterio que el camino por evento. La guarda del
                  // cortacircuito ya publicado mira solo los POSTERIORES al último
 @@ -602,7 +633,7 @@ jobs:
                  }
