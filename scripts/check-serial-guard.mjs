@@ -310,13 +310,21 @@ const BANCO = [
       const w = await guard(world, 101, N);
       return w.outputs.blocked === 'true' && has(w, /<!-- arm-duplicado: #\d+ -->/) && w.added.length === 0;
     }],
-  ['AP-169 (c) arm de N encolado por `serial-guard` (ese run ya terminó) y re-arm con `serial-ok` a los 20 s ⇒ pasa y N pierde `en-cola`',
+  // Enmienda del Architect a la ronda 3: (c) no depende de que el run que encoló haya terminado.
+  ['AP-169 (c) arm de N encolado por `serial-guard` y re-arm con `serial-ok` a los 20 s ⇒ pasa y N pierde `en-cola`, haya terminado o no el run que encoló',
     async () => {
-      const N = iss(10, A.title, ['serial-ok', 'en-cola']);
-      const world = { runs: [armRun(101, A.title, 0)], issues: [N],
-        comments: { 10: [{ body: 'ya hay un Creator en vuelo\n\n<!-- serial-guard -->', author_association: 'OWNER' }] } };
-      const w = await guard(world, 101, N);
-      return w.outputs.blocked === 'false' && w.removed.includes('10:en-cola') && !has(w, /<!-- arm-duplicado: #\d+ -->/);
+      const encolo = { 100: [{ name: 'claude', status: 'in_progress', conclusion: null, steps: [
+        { name: GUARD_STEP, status: 'completed', conclusion: 'success' },
+        { name: 'Run Claude Code', status: 'completed', conclusion: 'skipped' }] }] };
+      for (const sigue of [false, true]) {
+        const N = iss(10, A.title, ['serial-ok', 'en-cola']);
+        const world = { runs: sigue ? [armRun(100, A.title, -20), armRun(101, A.title, 0)] : [armRun(101, A.title, 0)], issues: [N],
+          ...(sigue ? { jobs: encolo } : {}),
+          comments: { 10: [{ body: 'ya hay un Creator en vuelo\n\n<!-- serial-guard -->', author_association: 'OWNER' }] } };
+        const w = await guard(world, 101, N);
+        if (!(w.outputs.blocked === 'false' && w.removed.includes('10:en-cola') && !has(w, /<!-- arm-duplicado: #\d+ -->/))) return false;
+      }
+      return true;
     }],
   ['AP-169 (n) run 100 de N `in_progress` con `Run Claude Code` `skipped` (lo encoló `check_serial`) y re-arm 101 con `serial-ok` ⇒ pasa y N pierde `en-cola`',
     async () => {
