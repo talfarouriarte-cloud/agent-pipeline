@@ -30,8 +30,13 @@
 // Parte 3 — integración: el script EMBEBIDO real del step «Calcular métricas
 // (AP-140)» con el cargador compartido y un `github` simulado (artifacts en zip,
 // histórico desde log, rojos e inestables; sin workflow de CI; `modo` inválido).
+// Parte 4 — duraciones del reparto de shards (AP-176, central#539): casos
+// (a)–(v) del ruling: materialidad, configuración, selección de informes, el
+// step real «Refrescar duraciones de shards» con dobles de `execFile` (vía
+// `require`) y de `github` (PR, dedupe, no caducado, generador rojo, `env` del
+// proceso, fallos de la API). (p) y (q) viven en las partes 2 y 3.
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
-import { readFileSync, existsSync, mkdtempSync, mkdirSync, copyFileSync, rmSync } from 'fs';
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, copyFileSync, rmSync, readdirSync, writeFileSync } from 'fs';
 import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
@@ -255,7 +260,7 @@ const informe = (...fs) => JSON.stringify({ testResults: fs });
 const WF = '.github/workflows/suite-steward.yml';
 const wf = existsSync(WF) ? yaml.load(readFileSync(WF, 'utf8')) : null;
 afirma(!!wf, `(costura) ${WF} no existe`);
-let calc = null;
+let calc = null, refresco = null;
 if (wf) {
   const wc = (wf.on || wf[true] || {}).workflow_call || {};
   const ins = wc.inputs || {};
@@ -279,7 +284,16 @@ if (wf) {
   afirma(calc && calc.with && calc.with['github-token'] === '${{ github.token }}', '(costura) el cálculo usa github.token, no el PAT');
   const up = ps.find(s => /^actions\/upload-artifact@/.test((s && s.uses) || ''));
   const down = qs.find(s => /^actions\/download-artifact@/.test((s && s.uses) || ''));
-  afirma(up && up.with.name === 'suite-steward-metricas' && up.with.path === '.suite-steward/' && up.with['retention-days'] === 7, '(costura) upload del artifact suite-steward-metricas (7 días)');
+  afirma(up && up.with.name === 'suite-steward-metricas' && up.with['retention-days'] === 7, '(costura) upload del artifact suite-steward-metricas (7 días)');
+  { // (p) AP-176: el artifact lleva exactamente los dos ficheros de métricas, nunca la carpeta (ni `informes/`)
+    const rutas = String((up && up.with.path) || '').split('\n').map(l => l.trim()).filter(Boolean);
+    igual(rutas, ['.suite-steward/metricas.json', '.suite-steward/metricas.md'], '(p) path de «Subir métricas» = las dos rutas de métricas');
+    afirma(!rutas.some(r => r === '.suite-steward/' || r === '.suite-steward' || r.startsWith('!') || r.includes('.suite-steward/informes')), `(p) sin la carpeta .suite-steward/ a secas ni exclusiones (${JSON.stringify(rutas)})`);
+  }
+  refresco = ps.find(s => s && s.name === 'Refrescar duraciones de shards') || null;
+  afirma(refresco && ps.indexOf(refresco) > ps.indexOf(calc), '(costura) «Refrescar duraciones de shards» después de «Calcular métricas»');
+  afirma(refresco && refresco.with['github-token'] === '${{ secrets.REVIEWER_GITHUB_TOKEN }}' && !Object.values(refresco.env || {}).some(v => /secrets\./.test(String(v))), '(costura) el refresco recibe el PAT solo por with.github-token, nunca por env:');
+  afirma(refresco && refresco['continue-on-error'] === true && !('permissions' in met), '(costura) el refresco no tumba el job y `metricas` no gana permisos');
   afirma(down && down.with.name === 'suite-steward-metricas' && down.with.path === '.suite-steward/', '(costura) el steward baja el mismo artifact a .suite-steward/');
   const co = qs.find(s => /^actions\/checkout@/.test((s && s.uses) || ''));
   afirma(co && co.with && co.with['fetch-depth'] === 0, '(costura) checkout del steward con fetch-depth: 0');
@@ -314,9 +328,8 @@ if (wf) {
 if (calc && typeof calc.with.script === 'string') {
   const run = cargarStep(calc.with.script, 'Calcular métricas (AP-140)');
   const DIA = 86400000, hace = d => new Date(Date.now() - d * DIA).toISOString();
-  const simula = ({ workflows = [{ id: 77, name: 'CI' }] } = {}) => {
+  const simula = ({ workflows = [{ id: 77, name: 'CI' }], runsPush = [{ id: 101, created_at: hace(1) }, { id: 90, created_at: hace(9) }], conArtifacts = [101] } = {}) => {
     const llamadas = [];
-    const runsPush = [{ id: 101, created_at: hace(1) }, { id: 90, created_at: hace(9) }];
     const runsPr = [
       { id: 201, conclusion: 'success', run_attempt: 2 },
       { id: 202, conclusion: 'failure', run_attempt: 1 },
@@ -332,7 +345,7 @@ if (calc && typeof calc.with.script === 'string') {
       actions: {
         listRepoWorkflows: async () => ({ data: workflows }),
         listWorkflowRuns: async p => { llamadas.push(['runs', p.event]); return { data: p.event === 'push' ? runsPush : runsPr }; },
-        listWorkflowRunArtifacts: async p => ({ data: p.run_id === 101 ? [{ id: 5, name: 'vitest-report-app-1', expired: false }, { id: 6, name: 'otro', expired: false }] : [] }),
+        listWorkflowRunArtifacts: async p => ({ data: conArtifacts.includes(p.run_id) ? [{ id: 5, name: 'vitest-report-app-1', expired: false }, { id: 6, name: 'otro', expired: false }] : [] }),
         downloadArtifact: async p => {
           llamadas.push(['zip', p.artifact_id]);
           const b = zip([{ nombre: 'report.json', texto: informe(fichero('packages/app/lento.test.ts', 0, 4000, ['passed', 'passed', 'failed']), fichero('packages/app/rapido.test.ts', 0, 10, ['passed'])), deflate: true }]);
@@ -357,6 +370,7 @@ if (calc && typeof calc.with.script === 'string') {
     return ws;
   };
   const env = (ws, modo = 'semanal') => ({ env: { GITHUB_WORKSPACE: ws, MODO: modo, CI_WORKFLOW_NAME: 'CI', DEFAULT_BRANCH: 'main', REPORT_PREFIX: 'vitest-report' } });
+  const enInformes = ws => { try { return readdirSync(join(ws, '.suite-steward/informes')).sort(); } catch { return []; } };
   const leer = ws => {
     const f = join(ws, '.suite-steward/metricas.json');
     return existsSync(f) ? { json: JSON.parse(readFileSync(f, 'utf8')), md: readFileSync(join(ws, '.suite-steward/metricas.md'), 'utf8') } : null;
@@ -377,7 +391,18 @@ if (calc && typeof calc.with.script === 'string') {
       igual(m.inestables, [{ run: 201, fichero: 'packages/app/flaky.test.ts' }], '(int) inestable: rojo en intento 1, verde en el 2');
       igual([m.runsRojos, c.out.semana, m.modo, m.avisos], [2, M.semanaIso(new Date().toISOString()), 'semanal', []], '(int) runs rojos, output semana, sin avisos');
       afirma(!g.llamadas.some(l => l[0] === 'runs' && !['push', 'pull_request'].includes(l[1])), '(int) solo runs de push y de PR');
+      igual(Object.keys(m).includes('informes') || JSON.stringify(m).includes('.suite-steward/informes'), false, '(int) los informes a disco no alteran metricas.json');
+      igual(enInformes(ws), ['101-vitest-report-app-1-0.json'], '(int) AP-176: el informe del run del día, a disco con su nombre <run>-<artifact>-<n>');
     }
+    rmSync(ws, { recursive: true, force: true });
+  }
+  { // (q) ventana de 7 días: run de hace 2 días y de hace 20, los dos con informes
+    const ws = montar(), c = core();
+    const g = simula({ runsPush: [{ id: 102, created_at: hace(2) }, { id: 80, created_at: hace(20) }], conArtifacts: [102, 80] });
+    await run({ github: g, context, core: c }, env(ws));
+    const r = leer(ws);
+    igual(enInformes(ws), ['102-vitest-report-app-1-0.json'], '(q) en .suite-steward/informes/ solo el run de hace 2 días');
+    igual(r && r.json.serie.map(p => [p.run, p.fuente]), [[80, 'artifact'], [102, 'artifact']], '(q) metricas.json usa los dos runs como hoy');
     rmSync(ws, { recursive: true, force: true });
   }
   { // sin workflow de CI: informe con aviso, sin lanzar
@@ -396,9 +421,150 @@ if (calc && typeof calc.with.script === 'string') {
   }
 } else afirma(false, '(int) el step «Calcular métricas (AP-140)» no tiene `with.script`');
 
+// ── Parte 4 — duraciones del reparto de shards (AP-176, central#539) ────────
+{ // materialidad: casos (a)–(e), (u), (v) del ruling
+  const mapa = (n, v = 1, pre = 'f') => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${pre}${i}.test.ts`, v]));
+  const a885 = mapa(885), d1803 = { ...a885, ...mapa(918, 1, 'g') };
+  afirma(M.duracionesCaducadas(a885, d1803).caducado, '(a) 885 → 1.803 claves ⇒ caducado');
+  afirma(!M.duracionesCaducadas(mapa(100), mapa(100, 1.03)).caducado, '(b) mismas claves y suma +3 % ⇒ no');
+  afirma(M.duracionesCaducadas(mapa(100), mapa(100, 1.2)).caducado, '(c) mismas claves y suma +20 % ⇒ sí');
+  afirma(M.duracionesCaducadas(null, mapa(10)).caducado, '(d) `antes` nulo ⇒ sí');
+  const e = M.duracionesCaducadas(mapa(100), { ...mapa(100), n1: 0.5, n2: 0.5 });
+  afirma(!e.caducado && e.nuevas === 2, `(e) 2 % de claves nuevas y suma +1 % ⇒ no (${JSON.stringify(e)})`);
+  afirma(M.duracionesCaducadas({ a: 0, b: 0 }, { a: 1, b: 1 }).caducado, '(u) `antes` legible con suma 0 ⇒ sí');
+  const v = M.duracionesCaducadas(mapa(10), { a: 'x', b: null });
+  afirma(!v.caducado && v.invalido, '(v) `despues` sin valores numéricos ⇒ no (y se marca inválido)');
+  afirma(M.duracionesCaducadas({ a: 'x' }, { a: 1 }).caducado, '(c) `antes` sin ningún valor numérico ⇒ sí');
+  igual(M.valoresDuraciones({ files: { a: 1, b: 'x' }, version: 2 }), { a: 1 }, 'valoresDuraciones: lee `files` e ignora lo no numérico');
+  igual(M.valoresDuraciones({ a: 2, b: true }), { a: 2 }, 'valoresDuraciones: sin `files`, la raíz');
+}
+{ // configuración (f)–(i) y selección de informes (j)
+  const cfg = d => JSON.stringify({ duraciones: d });
+  const existe = r => r === 'scripts/gen.mjs';
+  afirma(!M.configDuraciones(null, existe).activo, '(f) sin fichero ⇒ inactivo');
+  afirma(!M.configDuraciones(cfg({ generador: '../gen.mjs', salida: 'a.json' }), () => true).activo, '(g) `generador` con `..` ⇒ inactivo');
+  afirma(!M.configDuraciones(cfg({ generador: 'scripts/gen.mjs', salida: '/etc/a.json' }), existe).activo, '(h) `salida` absoluta ⇒ inactivo');
+  igual(M.configDuraciones(cfg({ generador: 'scripts/gen.mjs', salida: 'packages/app/vitest.timings.json', informes: 'app' }), existe),
+    { activo: true, generador: 'scripts/gen.mjs', salida: 'packages/app/vitest.timings.json', informes: 'app' }, '(i) configuración válida ⇒ activo con sus tres campos');
+  afirma(!M.configDuraciones('{no json', existe).activo && !M.configDuraciones('{}', existe).activo, 'config: JSON ilegible o sin `duraciones` ⇒ inactivo');
+  afirma(!M.configDuraciones(cfg({ generador: 'scripts/otro.mjs', salida: 'a.json' }), existe).activo, 'config: generador que no existe en el checkout ⇒ inactivo');
+  igual(M.configDuraciones(cfg({ generador: 'scripts/gen.mjs', salida: 'a.json' }), existe).informes, '', 'config: `informes` ausente ⇒ todos');
+  afirma(M.casaInforme('vitest-report-app-1', 'vitest-report', 'app') && !M.casaInforme('vitest-report-engine', 'vitest-report', 'app'), '(j) `informes: "app"` ⇒ solo `vitest-report-app-1`');
+  igual(M.seleccionarInformes(['9-vitest-report-engine-0.json', '9-vitest-report-app-1-0.json', 'basura.json'], 'vitest-report', 'app'), ['9-vitest-report-app-1-0.json'], '(j) selección en disco por nombre <run>-<artifact>-<n>');
+  igual(M.seleccionarInformes(['9-vitest-report-engine-0.json', '9-vitest-report-app-1-0.json'], 'vitest-report', ''), ['9-vitest-report-app-1-0.json', '9-vitest-report-engine-0.json'], '(j) sin `informes` ⇒ todos los del prefijo');
+  igual(M.leerNombreInforme(M.nombreInforme(12, 'vitest-report-app-1', 3)), { run: 12, artifact: 'vitest-report-app-1', n: 3 }, 'nombreInforme ⇄ leerNombreInforme');
+}
+
+// Step real «Refrescar duraciones de shards» con el cargador compartido.
+if (refresco && typeof refresco.with.script === 'string') {
+  const run = cargarStep(refresco.with.script, 'Refrescar duraciones de shards');
+  const SALIDA = 'packages/app/vitest.timings.json', GEN = 'scripts/gen-duraciones.mjs', SEMANA = '2026-W52';
+  const mapa = (n, v = 1) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`packages/app/f${i}.test.ts`, v]));
+  const ANTES = JSON.stringify({ files: mapa(100) }), CADUCADO = JSON.stringify({ files: mapa(200) }) + '\n';
+  const montar = ({ config = true } = {}) => {
+    const ws = mkdtempSync(join(tmpdir(), 'suite-duraciones-'));
+    for (const d of ['scripts', '.claude', 'packages/app', '.suite-steward/informes']) mkdirSync(join(ws, d), { recursive: true });
+    copyFileSync(FUENTE, join(ws, 'scripts/suite-metricas.cjs'));
+    writeFileSync(join(ws, GEN), '// generador del consumidor (doble)\n');
+    if (config) writeFileSync(join(ws, '.claude/suite-steward.json'), JSON.stringify({ duraciones: { generador: GEN, salida: SALIDA, informes: 'app' } }));
+    writeFileSync(join(ws, SALIDA), ANTES);
+    for (const f of ['101-vitest-report-app-1-0.json', '101-vitest-report-engine-0.json']) writeFileSync(join(ws, '.suite-steward/informes', f), '{"testResults":[]}');
+    return ws;
+  };
+  const real = createRequire(join(process.cwd(), 'noop.js'));
+  const generador = ({ escribe = CADUCADO, sale = 0 } = {}) => {
+    const d = { llamadas: [] };
+    d.execFile = (file, args, opts, cb) => {
+      d.llamadas.push({ file, args, opts });
+      if (sale) return setImmediate(() => cb(Object.assign(new Error('Command failed'), { code: sale }), '', 'boom'));
+      writeFileSync(join(opts.cwd, args[2]), escribe);
+      setImmediate(() => cb(null, '', ''));
+    };
+    d.require = p => (p === 'child_process' ? { execFile: d.execFile } : real(p));
+    return d;
+  };
+  const gh = ({ abiertos = [], lanza = null } = {}) => {
+    const escrituras = [];
+    const f = (nombre, res, escribe = true) => async p => {
+      if (lanza === nombre) throw Object.assign(new Error(`${nombre} roto`), { status: 502 });
+      if (escribe) escrituras.push([nombre, p]);
+      return { data: res(p) };
+    };
+    return {
+      escrituras, paginate: async (fn, p) => (await fn(p)).data,
+      rest: {
+        pulls: { list: f('list', () => abiertos, false), create: f('createPr', () => ({ number: 77 })) },
+        git: { getRef: f('getRef', () => ({ object: { sha: 'basesha' } }), false), createRef: f('createRef', () => ({})) },
+        repos: { getContent: f('getContent', () => ({ sha: 'filesha' }), false), createOrUpdateFileContents: f('commit', () => ({})) },
+        issues: { addLabels: f('addLabels', () => ({})) },
+      },
+    };
+  };
+  const core = () => { const c = { w: [], n: [], fallo: null }; Object.assign(c, { setFailed: m => { c.fallo = m; }, warning: m => c.w.push(m), notice: m => c.n.push(m), info: () => {}, setOutput: () => {} }); return c; };
+  const context = { repo: { owner: 'o', repo: 'r' } };
+  const TOKENS = { 'INPUT_GITHUB-TOKEN': 'pat-secreto', INPUT_OTRO: 'x', GITHUB_TOKEN: 'ghs', GH_TOKEN: 'gh', ACTIONS_RUNTIME_TOKEN: 'rt' };
+  const env = ws => ({ env: { GITHUB_WORKSPACE: ws, DEFAULT_BRANCH: 'main', REPORT_PREFIX: 'vitest-report', SEMANA, ...TOKENS } });
+  const corre = async ({ ws = montar(), gen = generador(), g = gh() } = {}) => {
+    const c = core();
+    let lanzo = null;
+    try { await run({ github: g, context, core: c, require: gen.require }, env(ws)); } catch (e) { lanzo = e; }
+    rmSync(ws, { recursive: true, force: true });
+    return { c, g, gen, lanzo };
+  };
+  const nombres = g => g.escrituras.map(e => e[0]);
+  { // (k) caducado y sin PR abierto
+    const { c, g, gen, lanzo } = await corre();
+    igual(nombres(g), ['createRef', 'commit', 'createPr', 'addLabels'], '(k) escrituras en orden: rama, commit, PR, label');
+    const de = n => (g.escrituras.find(e => e[0] === n) || [])[1] || {};
+    igual([de('createRef').ref, de('createRef').sha], ['refs/heads/steward/duraciones-2026-W52', 'basesha'], '(k) rama steward/duraciones-<semana> desde la rama por defecto');
+    const cm = de('commit');
+    igual([cm.path, cm.branch, cm.sha, Buffer.from(cm.content || '', 'base64').toString('utf8')], [SALIDA, 'steward/duraciones-2026-W52', 'filesha', CADUCADO], '(k) un commit que toca solo `salida`, con el sha actual');
+    const pr = de('createPr');
+    igual([pr.head, pr.base, pr.title], ['steward/duraciones-2026-W52', 'main', 'test: refrescar las duraciones del reparto de shards (2026-W52)'], '(k) PR contra la rama por defecto con el título del ruling');
+    const body = String(pr.body || '');
+    afirma(body.includes('| Entradas | 100 | 200 |') && body.includes('| Suma | 100 | 200 |') && body.includes('Runs usados: 101.'), `(k) body con entradas y suma de antes y después y los runs: ${body}`);
+    afirma(!/@claude|launch-next|<!--/.test(body), '(k) body sin mención al agente ni marcadores');
+    igual(de('addLabels'), { owner: 'o', repo: 'r', issue_number: 77, labels: ['ci-rerun'] }, '(k) label ci-rerun al PR');
+    igual(gen.llamadas.map(l => [l.file, l.args]), [['node', [GEN, '--out', SALIDA, '.suite-steward/informes/101-vitest-report-app-1-0.json']]], '(k) generador con solo los informes que casan');
+    afirma(!c.fallo && !lanzo && !c.w.length, `(k) sin fallo ni avisos (${c.w.join(' / ')})`);
+    // (o) proceso del generador
+    const o = (gen.llamadas[0] || {}).opts || {};
+    afirma(o.shell === false && o.timeout === 120000, '(o) execFile con shell: false y timeout: 120000');
+    const fuera = Object.keys(TOKENS).filter(k => o.env && k in o.env);
+    afirma(o.env && !fuera.length && o.env.PATH === process.env.PATH && o.env.GITHUB_WORKSPACE, `(o) env sin INPUT_*, GITHUB_TOKEN, GH_TOKEN ni ACTIONS_RUNTIME_TOKEN, y con PATH (sobran: ${fuera})`);
+  }
+  { // (l) PR steward/duraciones-* abierto
+    const { c, g } = await corre({ g: gh({ abiertos: [{ number: 5, head: { ref: 'steward/duraciones-2026-W51' } }] }) });
+    afirma(!g.escrituras.length && c.n.some(n => /#5/.test(n)) && !c.fallo, '(l) PR de duraciones abierto ⇒ ninguna escritura');
+  }
+  { // (m) no caducado
+    const { c, g } = await corre({ gen: generador({ escribe: ANTES }) });
+    afirma(!g.escrituras.length && c.n.some(n => /no caducado/.test(n) && /100 → 100/.test(n)) && !c.fallo, `(m) no caducado ⇒ ninguna escritura y aviso con las cifras (${c.n})`);
+  }
+  { // (n) el generador sale con 1
+    const { c, g, lanzo } = await corre({ gen: generador({ sale: 1 }) });
+    afirma(!g.escrituras.length && c.w.some(w => /salió con 1/.test(w)) && !c.fallo && !lanzo, '(n) generador con salida 1 ⇒ ninguna escritura, warning y job verde');
+  }
+  { // (v) en el step: `despues` sin valores numéricos
+    const { c, g } = await corre({ gen: generador({ escribe: '{"files":{"a":"x"}}' }) });
+    afirma(!g.escrituras.length && c.w.length === 1 && !c.fallo, '(v) step: `despues` sin números ⇒ warning y sin PR');
+  }
+  for (const [caso, lanza, esperadas] of [['(r)', 'createRef', []], ['(s)', 'createPr', ['createRef', 'commit']], ['(t)', 'addLabels', ['createRef', 'commit', 'createPr']]]) {
+    const { c, g, lanzo } = await corre({ g: gh({ lanza }) });
+    igual(nombres(g), esperadas, `${caso} ${lanza} lanza ⇒ escrituras hasta ahí`);
+    afirma(c.w.length === 1 && !c.fallo && !lanzo, `${caso} ${lanza} lanza ⇒ core.warning, sin setFailed (${c.w})`);
+    if (caso === '(t)') afirma(/#77 queda creado/.test(c.w[0] || ''), '(t) el aviso dice que el PR queda creado');
+  }
+  { // sin configuración: no hace nada
+    const gen = generador();
+    const { c, g } = await corre({ ws: montar({ config: false }), gen });
+    afirma(!g.escrituras.length && !gen.llamadas.length && c.n.some(n => /inactivo/.test(n)) && !c.fallo, 'sin .claude/suite-steward.json ⇒ ni generador ni escrituras');
+  }
+} else afirma(false, '(int) el step «Refrescar duraciones de shards» no tiene `with.script`');
+
 if (fallos.length) {
   console.error('CHECK-SUITE-METRICAS ROJO:');
   for (const f of fallos) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log(`check-suite-metricas verde: ${casos} casos sobre ${FUENTE}, la costura de ${WF} y su step «Calcular métricas (AP-140)» real.`);
+console.log(`check-suite-metricas verde: ${casos} casos sobre ${FUENTE}, la costura de ${WF} y sus steps «Calcular métricas (AP-140)» y «Refrescar duraciones de shards» (AP-176) reales.`);

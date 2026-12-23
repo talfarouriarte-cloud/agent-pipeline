@@ -388,8 +388,120 @@ function semanaIso(fecha) {
   return `${t.getUTCFullYear()}-W${String(w).padStart(2, '0')}`;
 }
 
+// ── Duraciones del reparto de shards (AP-176, central#539) ──────────────────
+// El step «Refrescar duraciones de shards» regenera con el script del
+// consumidor el fichero de duraciones con el que reparte sus shards y abre un
+// PR si ha caducado. Aquí, todo lo que decide: la configuración de opt-in
+// (`.claude/suite-steward.json`), qué informes en disco entran, el `env` del
+// generador, la materialidad y el body del PR.
+
+// Ruta relativa al checkout: no vacía, sin `/` inicial y sin segmento `..`.
+function rutaValida(r) {
+  if (typeof r !== 'string' || !r.trim()) return false;
+  const x = r.replace(/\\/g, '/');
+  if (x.startsWith('/') || /^[A-Za-z]:/.test(x)) return false;
+  return !x.split('/').includes('..');
+}
+
+// `texto` = contenido de `.claude/suite-steward.json` (`null` si no existe);
+// `existe(ruta)` = ¿existe en el checkout? ⇒ `{ activo: false, motivo }` o
+// `{ activo: true, generador, salida, informes }`. Nunca lanza.
+function configDuraciones(texto, existe) {
+  const no = motivo => ({ activo: false, motivo });
+  if (texto == null) return no('sin .claude/suite-steward.json');
+  let d;
+  try { d = JSON.parse(texto); } catch (e) { return no(`.claude/suite-steward.json ilegible (${e.message})`); }
+  const c = d && typeof d === 'object' && !Array.isArray(d) ? d.duraciones : null;
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return no('sin clave `duraciones` en .claude/suite-steward.json');
+  if (!rutaValida(c.generador)) return no(`\`duraciones.generador\` no es una ruta relativa válida (${JSON.stringify(c.generador)})`);
+  if (!rutaValida(c.salida)) return no(`\`duraciones.salida\` no es una ruta relativa válida (${JSON.stringify(c.salida)})`);
+  if (c.informes != null && typeof c.informes !== 'string') return no('`duraciones.informes` no es un texto');
+  if (!(typeof existe === 'function' && existe(c.generador))) return no(`el generador ${c.generador} no existe en el checkout`);
+  return { activo: true, generador: c.generador, salida: c.salida, informes: (c.informes || '').trim() };
+}
+
+// ¿Entra el artifact `nombre`? `<prefijo>-<informes>-*`; sin `informes`, todos los `<prefijo>-*`.
+function casaInforme(nombre, prefijo, informes) {
+  return String(nombre || '').startsWith(informes ? `${prefijo}-${informes}-` : `${prefijo}-`);
+}
+
+// Nombre en disco de un informe: `<run>-<artifact>-<n>.json` (`n` = orden del
+// JSON dentro del zip del artifact), y su inverso.
+const nombreInforme = (run, artifact, n) => `${run}-${artifact}-${n}.json`;
+function leerNombreInforme(f) {
+  const m = /^(\d+)-(.+)-(\d+)\.json$/.exec(String(f || ''));
+  return m ? { run: Number(m[1]), artifact: m[2], n: Number(m[3]) } : null;
+}
+
+// Ficheros de `.suite-steward/informes/` que entran en el generador, ordenados.
+function seleccionarInformes(ficheros, prefijo, informes) {
+  return [...(ficheros || [])].filter(f => { const x = leerNombreInforme(f); return x && casaInforme(x.artifact, prefijo, informes); }).sort();
+}
+
+// `env` del proceso del generador: el del step sin ninguna `INPUT_*` (en
+// `actions/github-script` el token del step llega como `INPUT_GITHUB-TOKEN`) ni
+// los tokens del runner.
+const ENV_FUERA = new Set(['GITHUB_TOKEN', 'GH_TOKEN', 'ACTIONS_RUNTIME_TOKEN']);
+function envGenerador(env) {
+  return Object.fromEntries(Object.entries(env || {}).filter(([k]) => !k.toUpperCase().startsWith('INPUT_') && !ENV_FUERA.has(k.toUpperCase())));
+}
+
+// JSON de duraciones ⇒ `{ ruta: número }` (lee `files` si existe; si no, la
+// raíz; lo no numérico se ignora). No objeto ⇒ `null`.
+function valoresDuraciones(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+  const src = d.files && typeof d.files === 'object' && !Array.isArray(d.files) ? d.files : d;
+  return Object.fromEntries(Object.entries(src).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)));
+}
+
+const UMBRAL_CLAVES = 0.05, UMBRAL_SUMA = 0.15;
+
+// Materialidad. `antes`/`despues` = JSON ya parseado (`null` si no existía o
+// no era legible). Abre PR si (a) las claves nuevas son ≥ 5 % de las de
+// `despues`, (b) la suma difiere ≥ 15 %, o (c) `antes` no sirve (nulo, sin
+// valores numéricos o suma 0). `despues` sin valores numéricos ⇒ nunca
+// (`invalido: true`, el step lo avisa).
+function duracionesCaducadas(antes, despues) {
+  const resumen = v => (v ? { entradas: Object.keys(v).length, suma: Object.values(v).reduce((t, x) => t + x, 0) } : null);
+  const va = valoresDuraciones(antes), vd = valoresDuraciones(despues);
+  const a = resumen(va), d = resumen(vd);
+  if (!d || !d.entradas) return { caducado: false, invalido: true, motivo: '`despues` sin valores numéricos', antes: a, despues: d, nuevas: 0 };
+  if (!a || !a.entradas || a.suma === 0) return { caducado: true, invalido: false, motivo: 'antes sin datos', antes: a, despues: d, nuevas: d.entradas };
+  const nuevas = Object.keys(vd).filter(k => !(k in va)).length;
+  const fClaves = nuevas / d.entradas, fSuma = Math.abs(d.suma - a.suma) / a.suma;
+  const motivo = fClaves >= UMBRAL_CLAVES ? `claves nuevas ${(fClaves * 100).toFixed(1)} % ≥ 5 %`
+    : fSuma >= UMBRAL_SUMA ? `suma ${(fSuma * 100).toFixed(1)} % ≥ 15 %` : null;
+  return { caducado: !!motivo, invalido: false, motivo: motivo || `claves nuevas ${(fClaves * 100).toFixed(1)} % y suma ${(fSuma * 100).toFixed(1)} %, por debajo de 5 % y 15 %`, antes: a, despues: d, nuevas };
+}
+
+const ramaDuraciones = semana => `steward/duraciones-${semana}`;
+const tituloDuraciones = semana => `test: refrescar las duraciones del reparto de shards (${semana})`;
+
+// Body del PR semanal: entradas y suma de antes y de después, runs usados. Sin
+// mención al agente ni marcadores de arm.
+function cuerpoPrDuraciones({ semana, salida, generador, veredicto, runs }) {
+  const n = x => (x == null ? '—' : String(Math.round(x * 1000) / 1000));
+  const a = veredicto.antes, d = veredicto.despues;
+  return [
+    `Refresco semanal de \`${salida}\` (${semana}), regenerado por el steward de la suite (AP-176) con \`node ${generador}\` sobre los informes de vitest de la rama por defecto.`,
+    '',
+    '| | Antes | Después |',
+    '|---|---|---|',
+    `| Entradas | ${a ? a.entradas : '—'} | ${d.entradas} |`,
+    `| Suma | ${a ? n(a.suma) : '—'} | ${n(d.suma)} |`,
+    '',
+    `Claves nuevas: ${veredicto.nuevas}. Motivo: ${veredicto.motivo}.`,
+    '',
+    `Runs usados: ${(runs || []).length ? runs.join(', ') : '—'}.`,
+    '',
+    'El merge es del propietario (o del automerge del consumidor si cubre este PR).',
+  ].join('\n') + '\n';
+}
+
 module.exports = {
   relativo, agregar, top, porDirectorio, porFamilia, tendencia, clasificarFallo,
   normalizarLog, agregarDesdeLog, inestables, rojos, seleccionarRuns, informeMd, semanaIso,
   leerZip, punto, componer,
+  rutaValida, configDuraciones, casaInforme, nombreInforme, leerNombreInforme, seleccionarInformes,
+  envGenerador, valoresDuraciones, duracionesCaducadas, ramaDuraciones, tituloDuraciones, cuerpoPrDuraciones,
 };
