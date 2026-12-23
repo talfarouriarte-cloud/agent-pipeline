@@ -2907,7 +2907,10 @@ jobs:
             catch (e) { core.warning(`re-emisión tras acuse: critica.cjs no injertado (${e.message}) — sin re-emisión en esta corrida (AP-170).`); return; }
             if (typeof C.reemisionTrasAcuse !== 'function') { core.warning('re-emisión tras acuse: critica.cjs sin reemisionTrasAcuse — sin re-emisión (AP-170).'); return; }
             const since = new Date(Date.now() - 40 * 60 * 1000).toISOString();
-            const { data: recientes } = await github.rest.issues.listCommentsForRepo({
+            // Paginado: con >100 comentarios en la ventana, una sola página `asc`
+            // perdería lo más reciente (el acuse de esta sesión) y el issue
+            // quedaría en `stalled` sin salida (AP-170).
+            const recientes = await github.paginate(github.rest.issues.listCommentsForRepo, {
               owner, repo, since, per_page: 100, sort: 'created', direction: 'asc' });
             const nums = [...new Set(recientes
               .filter(c => /critica-pendiente-resuelto/.test(c.body || ''))
