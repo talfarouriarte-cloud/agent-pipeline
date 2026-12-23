@@ -2468,7 +2468,7 @@ Si algún item sale con ≥2, el humano lo verá pasar a `human-needed` en el pr
 
 **Falsable.** `check-patches` reporta el parche `ancla VIGENTE`. Al aplicar el humano el parche y desplegar, el siguiente tick superviviente del Watchdog sobre un `stalled` de auditoría/process-proposal huérfano deja rastro en su log, y ese rastro tiene DOS desenlaces posibles según el conteo de doble rebote del item (ambos falsan la ausencia actual): (a) con <2 `autonomous-decision`, la línea `#N: stalled re-derivado del estado (AP-038)` + la anomalía `stalled-autonomous-resolve` (el caso normal, hoy AUSENTE para esos items: es esa ausencia en los ≥12 runs de finplan#1810 lo que confirma que el gate de `:372` lo saltaba); (b) con ≥2 `autonomous-decision` HISTÓRICOS, la línea `#N: doble rebote (scan) ⇒ human-needed` (`watchdog.yml:381`) + la label `human-needed` — el efecto que la §Blast radius manda enumerar ANTES de aplicar. Cualquiera de las dos líneas, sobre un item que hoy no las tiene, confirma que el gate dejó de saltarlo. Discrimina esta corrección del belt retirado: no aparece marcador `stalled-rederivado-por-estado` alguno; el rescate lo firma el rastro de AP-038.
 
-<!-- ancla-espejo: AP-086-watchdog-stalled-rederive.patch = 8ae4089ba3348f34a1d8f3899cd7066b81324a7f -->
+<!-- ancla-espejo: AP-086-watchdog-stalled-rederive.patch = cbfb8903e3b3286b41b502261eb6b78749e17f8c -->
 
 ## AP-087 — Bump del pin de `anthropics/claude-code-action` a v1.0.233 (CLI 2.1.281) y paso de Creator y Reviewer a `claude-opus-5-5` en el mismo PR (2026-09-25)
 
@@ -4642,5 +4642,36 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 **Reversibilidad.** Total: borrar el fichero, la sección § 10 y la exclusión del graft.
 
 **Criterio falsable (mensual de enero).** En los lotes auditados tras el merge, 0 pares de Creators sobre el mismo issue atribuibles a un arm del coordinador y 0 arms suyos parados por el guard de panel; y los comentarios del coordinador llevan el marcador (muestra de 20).
+
+**Fecha.** 2026-12-23.
+
+## AP-167 — El cortacircuito de doble rebote del Watchdog mira el progreso: con merges del ítem desde la última escalada es convergencia y no pone `human-needed`; enmienda AP-038 (2026-12-23)
+
+**Contexto.** central#516, P0 de asesoramiento#5075. Ruling de la revisión mensual del 2026-12-23, posición 45 (crítica LGTM en la ronda 1). Los dos caminos de `stalled` del step `scan` de `watchdog.yml` (evento `labeled=stalled` y re-derivación por estado de AP-038) contaban los `autonomous-decision` de toda la vida del ítem y con 2+ ponían `human-needed`, contra el contrato de `watchdog.md` («Cortacircuito final único — sensible a progreso», #1120), que pide comprobar si entre las dos escaladas se mergeó trabajo de la cadena. architect-resolve, a quien el doc asignaba esa comprobación, no llegaba a correr. Como el contador no se reiniciaba, desde la 2.ª decisión autónoma cada `stalled` del ítem saltaba a `human-needed`. Medido en asesoramiento#4988 (E1 de la épica ADR-391): 3 de los 6 `human-needed` de la épica, unos 63 min de cadena parada y 3 intervenciones, con 6 merges verdes entre escaladas. Además, las dos lecturas de comentarios usaban `per_page: 100` sin paginar.
+
+El PR citaba `AP-166` para este registro; ese número lo tomó central#529 (rol «coordinador de carriles»), mergeado antes. Este es AP-167.
+
+**Decisión.**
+1. **Criterio único en `vendored/scripts/doble-rebote.cjs`** (`decidirDobleRebote`), que usan los dos caminos. Lee todos los comentarios del ítem (paginado). `autos < 2` ⇒ anomalía `stalled-autonomous-resolve`, como antes. Con `autos >= 2`, `t0` es el más reciente entre el último `autonomous-decision` y el último `watchdog-circuit-breaker`, y se cuentan los PRs cerrados con `merged_at > t0` que pertenecen al ítem (`pulls.list` cerrados por `updated` descendente, hasta cruzar `t0`, tope 5 páginas). ≥ 1 ⇒ convergencia: anomalía, sin `human-needed`, con `core.notice` que nombra los PRs. 0 ⇒ cortacircuito como antes (texto y marcador sin cambio). Lectura de PRs fallida, o truncada sin merge ⇒ cortacircuito (fail-closed) con `core.warning`. Sin módulo ⇒ el conteo de vida de antes (fail-closed), con `core.warning`.
+2. **Identidad PR ↔ ítem N**: rama `claude/issue-N-*` (`issueDeRama` de `en-vuelo.cjs`) o body con `Closes #N`/`Refs #N` a inicio de línea. El título no identifica. **Ítem = PR** (solo el camino por evento): N es el issue de su rama `claude/issue-N-*`; sin esa forma, cuentan los PRs cuyo body diga `Refs #<PR>` a inicio de línea; sin ninguna, 0 merges.
+3. **Camino por estado**: la guarda «ya hay un `watchdog-circuit-breaker`» pasa a «alguno posterior al último `autonomous-decision`»: un cortacircuito viejo ya resuelto no silencia el siguiente.
+4. **Mandato** (`watchdog.md`, sección del cortacircuito): la comprobación de merges la hace el detector del workflow antes de convocar a architect-resolve, no la sesión.
+5. **Banco** `scripts/check-doble-rebote.mjs`, colgado del piggyback de `check-embedded-js.mjs`. Ejecuta el `scan` embebido con el cargador `scripts/lib/github-script.mjs` contra un doble que pagina de verdad, en los dos caminos: (a) 1 decisión ⇒ anomalía; (b) 4 decisiones y #5030 mergeado después (fixture real de asesoramiento#4988, 20:28Z) ⇒ anomalía sin `human-needed`; (c) sin merges posteriores ⇒ cortacircuito; (d) merge anterior a la última decisión ⇒ cortacircuito; (e) lectura de PRs que lanza ⇒ cortacircuito; (f) 150 comentarios con las decisiones en la 2.ª página ⇒ se cuentan; (g) por estado, cortacircuito viejo, decisión posterior y 0 merges ⇒ nuevo `human-needed`; más el ítem PR, la paginación de PRs y la guarda. Contra el workflow anterior da 13 rojos. `check-resolve-detection.mjs` y `check-watchdog-gate0.mjs` siguen verdes.
+
+**Decisiones del Creator declaradas.**
+- *Merge entre la última decisión y un cortacircuito más reciente*: `t0` es el cortacircuito (lo dice el ruling), así que ese merge no cuenta.
+- *Lectura truncada* (5 páginas de cerrados sin cruzar `t0`) sin merge del ítem ⇒ cortacircuito (fail-closed). Con algún merge ya encontrado, es convergencia.
+- *Fecha de comentario ilegible* ⇒ `t0 = +∞`: ningún merge cuenta (fail-closed).
+- *El camino por evento* sigue sin guarda de cortacircuito ya publicado, como antes.
+
+- *Parche pendiente `docs/patches/AP-086-watchdog-stalled-rederive.patch`*: su contexto incluía las líneas del camino por estado que este AP reescribe; se regenera con el mismo contenido, re-anclado al commit del workflow (y su `ancla-espejo` de AP-086).
+
+**Qué NO.** No cambia el tope de parciales de `epic-merge` (`rounds-cap-reached`) ni otro cap. No cambia el texto ni el marcador del cortacircuito, ni `protocol.md`. Labels nuevas: cero. Superficie `workflow_call` sin cambios.
+
+**Enmiendas.** A AP-038 (la re-derivación por estado usa el criterio de este AP y la guarda posterior al último `autonomous-decision`).
+
+**Términos de AP-099.** (a) autonomía: `human-needed` e intervenciones por punto en eslabones que convergen en más de dos rondas autónomas. Par de calidad: fuga y rework del mismo panel, que no deben subir.
+
+**Criterio falsable (mensual de enero, asesoramiento).** 0 comentarios `watchdog-circuit-breaker` en ítems con algún PR de su cadena mergeado entre las dos últimas escaladas. Banco verde.
 
 **Fecha.** 2026-12-23.

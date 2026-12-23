@@ -310,22 +310,37 @@ numeración: léelo del árbol de issues. Si el marcador llegó SIN `stalled`
 falta.
 
 **Cortacircuito final único — sensible a progreso (2026-07-08, revisado
-tras el primer disparo en real, #1120):** el cortacircuito caza THRASHING
-(mismo problema, cero avance), no progreso incremental. Si el MISMO ítem
-vuelve a `stalled` o re-escala tras una recuperación autónoma, ANTES de
-disparar verifica mecánicamente si entre ambas escaladas mergeó trabajo
-verde asociado a la cadena (PRs mergeados de la épica entre los dos
-timestamps — `gh pr list --state merged` + fechas):
+tras el primer disparo en real, #1120; mecanizado en el detector por
+AP-167, central#516):** el cortacircuito caza THRASHING (mismo problema,
+cero avance), no progreso incremental. Si el MISMO ítem vuelve a
+`stalled` tras una recuperación autónoma, se verifica mecánicamente si
+desde la última escalada mergeó trabajo de la cadena:
 - **CON merges intermedios** ⇒ NO es rebote: es convergencia (cada ciclo
   entregó y estrechó el bloqueante — el patrón sano de cablear contra
   contratos nunca ejercitados de punta a punta, caso #1120: 3 PRs verdes
   entre escaladas y el bloqueante pasó de 3 huecos difusos a 1 emisión
-  con spec). Publica una nueva `autonomous-decision` y continúa en
-  régimen autónomo. Es autolimitante: para seguir sin humano hay que
-  estar mergeando.
-- **SIN ningún merge intermedio** ⇒ thrash genuino: label `human-needed`
-  y STOP — el sistema demostró que no avanza; ahí sí es estrictamente
+  con spec). Te llega la anomalía `stalled-autonomous-resolve`: publica
+  una nueva `autonomous-decision` y continúa en régimen autónomo. Es
+  autolimitante: para seguir sin humano hay que estar mergeando.
+- **SIN ningún merge intermedio** ⇒ thrash genuino: `human-needed` y
+  STOP — el sistema demostró que no avanza; ahí sí es estrictamente
   necesario el humano.
+
+**La comprobación la hace el DETECTOR, no tu sesión** (`watchdog.yml`,
+step `scan`, módulo `doble-rebote.cjs`), en los dos caminos de `stalled`
+(evento y re-derivación por estado), ANTES de convocarte: con el conteo
+de vida anterior la sesión nunca llegaba a correr (asesoramiento#4988:
+3 `human-needed` con merges verdes entre escaladas). Con 2+
+`autonomous-decision`, `t0` es el más reciente entre el último
+`autonomous-decision` y el último `watchdog-circuit-breaker`; cuentan los
+PRs mergeados después de `t0` que son del ítem (rama `claude/issue-N-*` o
+`Closes #N`/`Refs #N` a inicio de línea; ítem PR: el N de su rama, o
+`Refs #<PR>`). 0 merges, o lectura de PRs fallida ⇒ el detector pone
+`human-needed` y no te convoca. Si te convoca, la comprobación ya está
+hecha: no la repitas ni pongas `human-needed` por ella. Un cortacircuito
+anterior al último `autonomous-decision` ya está resuelto: no silencia el
+siguiente.
+
 Las métricas del Auditor (tasa de `autonomous-decision`, rondas,
 `rounds-cap-reached`) vigilan el agregado; el process-reviewer propone si
 el patrón por-épica degenera.
