@@ -22,6 +22,8 @@
 // Costuras: la copia `copia-gate` del gate es literal a la del módulo;
 // `scripts/critica.cjs` idéntico a `vendored/scripts/critica.cjs`; el detector
 // del Watchdog carga el módulo y usa las tres funciones.
+// AP-172 (central#506): output `modo` del step «Ronda y gate» (ronda 3 ⇒
+// `verificacion`, si no `completa`) y su costura con el prompt de «Run critic».
 // AP-150 (central#471): casos (k)–(m) de la puerta de ley sobre el gate real
 // (retención, orden tras la crítica, fallo de lectura ⇒ arma, `critica-na`).
 // Cuelga del piggyback de `check-embedded-js.mjs` como sus hermanos.
@@ -483,6 +485,32 @@ const sinDueno = (pend, { origen = 'manual', ronda = 1, caso = 'lgtm', hallazgos
   // costura: el step del Watchdog carga el módulo y usa las dos funciones.
   check(/scripts\/critica\.cjs/.test(reemSrc) && /C\.reemisionTrasAcuse\(/.test(reemSrc) && /C\.textoReemision\(/.test(reemSrc), 'costura: el step de re-emisión carga critica.cjs y usa reemisionTrasAcuse y textoReemision');
   check(/C\.pendientesSinAcuse\(/.test(postSrc) && /C\.textoSinDueno\(/.test(postSrc), 'costura: el post-step de critic.yml usa pendientesSinAcuse y textoSinDueno');
+}
+
+// AP-172 (central#506): la ronda 3 corre en modo verificación. El step real
+// «Ronda y gate» expone `modo`; la plantilla del prompt de «Run critic» lo pasa.
+{
+  const steps = stepsDe('.github/workflows/critic.yml');
+  const rondaSrc = need(steps.find((s) => s.id === 'ronda'), 'critic/ronda').with.script;
+  const rondaStep = cargarStep(rondaSrc, 'critic-ronda');
+  const correrRonda = async (cs) => {
+    const w = mundo({ issues: { 90: { labels: ['critica:pendiente'], body: '' } }, comentarios: cs });
+    const out = {};
+    await rondaStep({ github: w.github, context: { repo: O, payload: { issue: { number: 90, labels: [{ name: 'critica:pendiente' }] } } }, core: coreDe(out) });
+    return out;
+  };
+  let o = await correrRonda([veredicto(1, 'bloqueante'), veredicto(2, 'bloqueante')]);
+  check(o.run === 'true' && o.ronda === '3' && o.modo === 'verificacion', '(AP-172 a) ronda anterior 2 ⇒ ronda 3 con modo=verificacion');
+  o = await correrRonda([]);
+  check(o.run === 'true' && o.ronda === '1' && o.modo === 'completa', '(AP-172 b) ronda anterior 0 ⇒ modo=completa');
+  o = await correrRonda([veredicto(1, 'bloqueante')]);
+  check(o.run === 'true' && o.ronda === '2' && o.modo === 'completa', '(AP-172 b) ronda anterior 1 ⇒ modo=completa');
+  o = await correrRonda([veredicto(1, 'bloqueante'), veredicto(2, 'bloqueante'), veredicto(3, 'bloqueante')]);
+  check(o.run === 'false' && o.modo === undefined, '(AP-172) ronda 3 ya publicada ⇒ sin sesión ni modo');
+  const prompt = need(steps.find((s) => s.id === 'critic'), 'critic/Run critic').with.prompt;
+  check(/^\s*modo: \$\{\{ steps\.ronda\.outputs\.modo \}\}$/m.test(prompt), '(AP-172 c) costura: el prompt de «Run critic» pasa `steps.ronda.outputs.modo`');
+  check(/Con `modo: completa`: aplica la checklist A–I/.test(prompt) && /Con `modo: verificacion`/.test(prompt), '(AP-172 c) costura: el punto 2 del prompt condiciona la checklist al modo');
+  check(/con la tabla entera, salvo con\s+`modo: verificacion`: solo A\)/.test(prompt), '(AP-172 c) costura: el punto 6 del prompt limita los eslabones de épica a A en modo verificación');
 }
 
 if (fallos) { console.error(`CHECK-CRITICA ROJO: ${fallos} caso(s).`); process.exit(1); }

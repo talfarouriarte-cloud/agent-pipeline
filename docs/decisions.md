@@ -3218,6 +3218,8 @@ Los dos checks nuevos cuelgan del piggyback de `check-embedded-js.mjs`. El banco
 
 **Anotación (2026-12-23, AP-170).** Ronda 3 bloqueante con escalados [E] sin acuse: `critica-na` igual, pero el arm espera al acuse (AP-170). El tope de 3 rondas no cambia.
 
+**Enmienda (AP-172, 2026-12-23, central#506).** Alcance de la ronda 3: corre en modo verificación (`modo: verificacion`, output del step «Ronda y gate»). Solo comprueba si los bloqueantes de la ronda 2 están resueltos en el objeto (body, ADR y eslabones; en `mensual:aprobada`, el último comentario de ruling), más el check A entero y los rojos del lint de AP-159; no recorre B–S. Las marcas «(ronda 3, sin resolver)» y «(nuevo)», el tope y el fail-open no cambian. Ver AP-172.
+
 ## AP-120 — Aplicado el post-step `watchdog-resolve-rerun` (AP-077) y el CI `cancelled` no sustituido cuenta como rojo completado en el detect y en el belt (2026-10-20)
 
 **Contexto.** central#364 (P0 `pipeline-parado`, aud. asesoramiento#3072, épica ADR-291): un job de CI que agota `timeout-minutes` termina `cancelled`, no `failure`, y ningún ejecutor autónomo lo veía — el retry 1/1 del detect (`watchdog.yml`, `ci.conclusion !== 'failure'`) y `vendored/scripts/watchdog-resolve-rerun.cjs:266` filtran `failure`. Coste medido: cadena parada 2 h 50 min (22:56Z → 01:46Z), 3 relanzamientos manuales del propietario, 2 sesiones del Creator NULO (≈2 h 18 min; una armada a buscar «un handle abierto» en el diff cuando la causa era de infraestructura). El architect-resolve diagnosticó bien dos veces y declaró `watchdog-resolve-rerun`; no se ejecutó porque **el post-step de AP-077 seguía sin invocarse**: `docs/patches/AP-077-watchdog-resolve-rerun.patch` llevaba sin aplicar desde 2026-07-29 (#346, P0 desde 2026-10-10; tercer ciclo de coste). Su cabecera lo declaraba «PENDIENTE DE APLICACIÓN HUMANA» por el límite de la App (ADR-020), pero el Architect del central tiene desde AP-004/AP-006 el token de workflows precisamente para abrir ese PR: el pendiente era del Architect, no del propietario, y en `docs/patches/` quedan otros cuatro en la misma situación (AP-064, AP-067, AP-071, AP-086), fuera del alcance de este AP.
@@ -4800,5 +4802,29 @@ El PR citaba `AP-166` para este registro; ese número lo tomó central#529 (rol 
 **Términos de AP-099.** (a) re-arms humanos tras una ventana sin credencial; (b) sesiones NULO de esa ventana. Par de calidad: no aplica (muertes de coste 0 antes del LLM); se vigila que el preflight no aborte con la credencial presente. Riesgo residual declarado: dos recuperaciones concurrentes (Creator y `detect`) pueden duplicar un re-arm; lo corta el dedupe por issue de AP-169. Lo mismo si el re-arm se publica y falla su anotación `credencial-rearm` (el tick siguiente lo repite). La escalada se busca entre los `human-needed` abiertos: quitarle la label la deja huérfana, así que el texto de la escalada y `architect.md` § 6 piden no quitarla ni cerrar el issue.
 
 **Criterio falsable (siguiente cambio de modo o de secreto, o mensual de enero).** 0 `stalled` y 0 `audit-rearm-auto` gastados por credencial ausente; 0 re-arms humanos de ítems anotados como `credencial-retenido`; 0 abortos con el secreto del modo activo presente.
+
+**Fecha.** 2026-12-23.
+
+## AP-172 — La ronda 3 del Critic solo verifica lo pendiente de la ronda 2 (modo verificación); enmienda AP-119 (2026-12-23)
+
+**Contexto.** central#506 (origen asesoramiento#4776; evidencia por dedupe en los lotes de diciembre hasta #5472–#5600). Ruling de la revisión mensual del 2026-12-23, posición 51, corregido tras la crítica de ronda 1. El coste del Critic es casi fijo por cadena (139k–270k ponderados, 2–3 rondas) sea cual sea la talla: pesa el 8 % en una épica de 26 puntos y más del 50 % en un suelto de 2. La ronda 3 es el tope (AP-119): su resultado arma en cualquier caso (`critica:lgtm` o `critica-na`), y hasta ahora era una crítica completa. En los lotes leídos ninguna ronda 3 encontró un defecto que después se demostrara real en el código; las fugas que hubo pasaron las tres rondas. Coste medido de dos rondas 3: 41.677 y 63.218 ponderados.
+
+**Decisión.**
+1. **`critic.yml`**: el step «Ronda y gate» expone el output `modo` = `verificacion` cuando la ronda que va a correr es la 3, y `completa` si no. El prompt de «Run critic» lo pasa en la línea `modo:` y condiciona su punto 2 (la checklist) a `modo: completa`; con `verificacion` remite al mandato.
+2. **`critic.md` § 3 «Rondas»** define el modo verificación. *Objeto*: el de las rondas anteriores (body vigente; en épica, ADR y eslabones); con `mensual:aprobada`, el último comentario de ruling (AP-121). *Qué hace*: relee su ronda 2 y, por cada bloqueante, comprueba si está resuelto; los que no, con «(ronda 3, sin resolver)». *Qué no hace*: no recorre B–S en busca de hallazgos nuevos. *Lo que sigue vivo*: el check A entero, sobre el issue y, en épica, sobre cada eslabón; con `lint: verde`, los eslabones de épica reciben solo A, no «la tabla entera» (punto 6 del prompt y § 1 «Lint del body») (`critic.md` «Regla dura» y «Dar LGTM con A en rojo. Nunca.», sin cambio) y el estado `lint: rojos-sin-corregir` de AP-159; un hallazgo que nazca de ahí lleva «(nuevo)». *Veredicto*: `LGTM` si no queda ninguno; `BLOQUEANTE` si queda alguno. Salida, marcadores, `critica-cubre` y talla pre, los de siempre.
+3. **Rondas 1 y 2 sin cambio.** Lo que la ronda 3 deja de mirar lo cubren el Creator (declara los hallazgos sin resolver antes de codear, AP-128) y el Auditor (mide la fuga).
+4. **Banco**: `scripts/check-critica.mjs` carga el step real «Ronda y gate» con `cargarStep` — (a) ronda anterior 2 ⇒ `modo=verificacion`; (b) ronda anterior 0 o 1 ⇒ `modo=completa`; (c) costura: la plantilla del prompt de «Run critic» referencia `steps.ronda.outputs.modo` y condiciona el punto 2. `scripts/check-mandatos.mjs` (h): literales del modo verificación en `critic.md` con su mutación roja, y los de la regla dura de A siguen presentes.
+
+**Decisiones del Creator declaradas.**
+- *Escalados [E] en ronda 3*: el mandato pide repetir el marcador `critica-pendiente` de cada [E] de la ronda 2 que siga en pie. Sin esa línea, una ronda 3 que no recorre E dejaría caer los escalados del último comentario de crítica y el dueño que exige AP-170 desaparecería.
+- *Punto 2 del prompt*: se condiciona al modo (no bloqueante de la ronda 2 de la crítica), para que la sesión no reciba dos instrucciones contrarias.
+
+**Qué NO.** No se recortan `max_turns`, `--effort` ni timeouts del Critic (cruce de AP-099: 0 muertes por `max-turns` y 0 NULO del Critic en el lote de referencia). No se quita la ronda 3 ni se cambia el tope. No se escala por talla. AP-128 pieza 5, AP-159 y `creator.md` § «Al arrancar» no cambian: las marcas son las mismas. Superficie `workflow_call` sin cambios; `modo` es un output interno del step.
+
+**Enmienda.** AP-119 (alcance de la ronda 3); anotada en AP-119.
+
+**Términos de AP-099.** (b) tokens ponderados del Critic por punto. Par de calidad: fuga de especificación (defectos del issue o de la ADR que salen en el loop o en la auditoría) en las cadenas con ronda 3.
+
+**Criterio falsable (mensual de enero, asesoramiento).** En las cadenas con 3 rondas, la ronda 3 cuesta ≤ 50 % de la media de las rondas 1 y 2 de esa cadena; la fuga de especificación de esas cadenas no supera la de las cadenas con 3 rondas de diciembre. **Si la fuga sube, se revierte.**
 
 **Fecha.** 2026-12-23.
