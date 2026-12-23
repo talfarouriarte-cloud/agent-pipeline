@@ -4622,3 +4622,25 @@ El ruling citaba `AP-142` para este registro; ese número lo tomó central#418 (
 **Criterio falsable (14 días desde el merge, asesoramiento).** 0 `REVIEW` cuyo único hallazgo sea el marcador; cociente `REVIEW`/`LGTM` ≤ 0,5 (base 0,83); ramas con CI de PR en rojo tras el reintento ≤ 20 % (misma medida del 2026-12-01). **Si el rojo supera el 20 %, se revierte el punto 2** y se conserva el 1. Banco verde.
 
 **Fecha.** 2026-12-05.
+
+---
+
+## AP-166 — Rol «coordinador de carriles»: un Architect de coordinación con mandato propio en `vendored/docs-agents/coordinador.md` (2026-12-23)
+
+**Contexto.** Decisión del propietario en la revisión mensual del 2026-12-23. Desde principios de diciembre el propietario abre una sesión de chat con acceso al repo de asesoramiento y le encarga, con instrucciones dadas sobre la marcha, seguir todas las cadenas y pasar issues y PRs en paralelo cuando no tocan el mismo código. El pipeline no la conocía: central#505 la describe como «Orquestador de carriles», un actor sin fila en `pipeline-map` ni en `protocol.md` que arma con el PAT del propietario y `serial-ok` sin leer la cola, la serie ni el panel, y la encuentra con coste en 7 de los 10 paneles del lote #5472–#5600 (dos Creators sobre el mismo issue, arms contra un panel sin veredicto, pops de cola revertidos). El Auditor no la distingue del propietario.
+
+**Decisión.**
+1. **El rol existe y tiene mandato**: `vendored/docs-agents/coordinador.md`. Es un Architect con función de coordinación (sesión de chat, token del propietario), no un agente del pipeline. Sigue todos los carriles, abre paralelos por la regla «no tocan los mismos ficheros; en duda, en serie» (tope de 4 Creators en vuelo), comprueba el estado antes de armar (en vuelo, cola, holds, panel), decide ante `human-needed`/`stalled` con el régimen de AP-118 y entrega el informe de decisiones al cierre de cada épica.
+2. **Firma**: `<!-- rol: coordinador -->` en línea propia en todo comentario suyo.
+3. **No se injerta**: `graft-vendored` lo excluye, igual que `architect.md`. Lo lee la sesión de chat de `agent-pipeline@main`.
+4. **`architect.md` § 10** apunta al rol y fija el reparto: con coordinador en marcha, la vigilancia de § 8 pasos 5–7 es suya.
+
+**Qué NO.** Este AP es el mandato; no cambia ningún guard ni el Auditor. Que los guards reconozcan el marcador, deduzcan por issue y validen el arm contra el estado es el vehículo de cola de central#505 (misma mensual). Que la cola abra carriles sola, sin sesión, no se decide aquí: se mira en la mensual de enero con los datos del rol ya escrito.
+
+**Alternativas descartadas.** Un agente nuevo del pipeline con su workflow: la parte de criterio (desatascar) ya es del Architect en vuelo (AP-118) y la parte de regla (paralelizar) cabe en la cola; un tercer agente duplicaría las dos. Dejarlo en el prompt del propietario: es lo que había, y cada sesión arrancaba sin las comprobaciones previas al arm.
+
+**Reversibilidad.** Total: borrar el fichero, la sección § 10 y la exclusión del graft.
+
+**Criterio falsable (mensual de enero).** En los lotes auditados tras el merge, 0 pares de Creators sobre el mismo issue atribuibles a un arm del coordinador y 0 arms suyos parados por el guard de panel; y los comentarios del coordinador llevan el marcador (muestra de 20).
+
+**Fecha.** 2026-12-23.
